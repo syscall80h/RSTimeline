@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// The data ended before the value that was read.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Truncated;
 
 impl fmt::Display for Truncated {

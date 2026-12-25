@@ -18,6 +18,9 @@ fn read_all(reader: impl Read) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
+/// Size of data that is kept in memory instead of in a temporary file.
+const MAXIMUM_MEMORY: usize = 256 << 20;
+
 /// Keeps data in memory or, when it is large, in a memory mapped temporary file.
 #[derive(Default)]
 struct Buffer {
@@ -27,7 +30,6 @@ struct Buffer {
 
 impl Write for Buffer {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        const MAXIMUM_MEMORY: usize = 256 << 20;
         if self.file.is_none() && self.memory.len() + data.len() > MAXIMUM_MEMORY {
             let mut file = io::BufWriter::with_capacity(1 << 20, tempfile::tempfile()?);
             file.write_all(&std::mem::take(&mut self.memory))?;
@@ -53,6 +55,21 @@ impl Buffer {
             None => Data::Owned(self.memory),
         })
     }
+}
+
+/// Creates data of a known size, which is initialized with zeros.
+pub fn build_data(size: u64, fill: impl FnOnce(&mut [u8]) -> io::Result<()>) -> io::Result<Data> {
+    if size <= MAXIMUM_MEMORY as u64 {
+        let mut data = vec![0; size as usize];
+        fill(&mut data)?;
+        return Ok(Data::Owned(data));
+    }
+    let file = tempfile::tempfile()?;
+    file.set_len(size)?;
+    // Other programs cannot change the unnamed temporary file.
+    let mut map = unsafe { memmap2::MmapMut::map_mut(&file)? };
+    fill(&mut map)?;
+    Ok(Data::Mapped(map.make_read_only()?))
 }
 
 /// Reads data of any size.
@@ -99,6 +116,59 @@ pub fn zlib(data: &[u8]) -> io::Result<Vec<u8>> {
 pub fn zstd(data: &[u8]) -> io::Result<Vec<u8>> {
     let decoder = ruzstd::StreamingDecoder::new(data);
     read_all(decoder.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?)
+}
+
+/// Decompresses LZNT1 ([MS-XCA] 2.5) and returns the size of the data.
+pub fn lznt1(data: &[u8], out: &mut [u8]) -> io::Result<usize> {
+    use crate::bytes::Bytes;
+    const CHUNK_SIZE: usize = 4096;
+    let error = || io::Error::new(io::ErrorKind::InvalidData, "invalid LZNT1 data");
+    let (mut position, mut size) = (0, 0);
+    while size < out.len() {
+        let Some(header) = data.u16(position).ok().filter(|header| *header != 0) else { break };
+        let chunk = data.at(position + 2, (header & 0xfff) as usize + 1).map_err(|_| error())?;
+        position += 2 + chunk.len();
+        let start = size;
+        if header >> 15 == 0 {
+            let count = chunk.len().min(out.len() - size);
+            out[size..size + count].copy_from_slice(&chunk[..count]);
+            size = (start + CHUNK_SIZE).min(out.len());
+            continue;
+        }
+        let end = (start + CHUNK_SIZE).min(out.len());
+        let mut offset = 0;
+        while offset < chunk.len() && size < end {
+            let flags = chunk[offset];
+            offset += 1;
+            for bit in 0..8 {
+                if offset >= chunk.len() || size >= end {
+                    break;
+                }
+                if flags >> bit & 1 == 0 {
+                    out[size] = chunk[offset];
+                    offset += 1;
+                    size += 1;
+                    continue;
+                }
+                let token = chunk.u16(offset).map_err(|_| error())? as usize;
+                offset += 2;
+                // The number of bits of the distance depends on the position in the chunk.
+                let distance_bits = (size - start).max(1).next_power_of_two().trailing_zeros().max(4);
+                let distance = (token >> (16 - distance_bits)) + 1;
+                let count = (token & ((1 << (16 - distance_bits)) - 1)) + 3;
+                if distance > size - start {
+                    return Err(error());
+                }
+                for _ in 0..count.min(end - size) {
+                    out[size] = out[size - distance];
+                    size += 1;
+                }
+            }
+        }
+        // Every chunk but the last holds the same amount of data.
+        size = end;
+    }
+    Ok(size)
 }
 
 /// Decompresses LZXPRESS with Huffman encoding ([MS-XCA] 2.1).

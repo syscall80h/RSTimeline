@@ -7,6 +7,7 @@ pub const ATTRIBUTE_LIST: u32 = 0x20;
 pub const FILE_NAME: u32 = 0x30;
 pub const OBJECT_ID: u32 = 0x40;
 pub const DATA: u32 = 0x80;
+pub const INDEX_ROOT: u32 = 0x90;
 pub const REPARSE_POINT: u32 = 0xc0;
 const END_OF_ATTRIBUTES: u32 = 0xffff_ffff;
 
@@ -27,9 +28,53 @@ pub struct MftEntry {
 pub struct Attribute<'a> {
     pub kind: u32,
     pub name: String,
-    pub is_resident: bool,
     /// Contents of a resident attribute.
     pub data: &'a [u8],
+    pub non_resident: Option<NonResident<'a>>,
+}
+
+/// Location of the contents of an attribute outside of the MFT.
+pub struct NonResident<'a> {
+    pub first_cluster: u64,
+    pub is_compressed: bool,
+    /// Number of clusters that are compressed together.
+    pub compression_unit: u64,
+    pub size: u64,
+    /// Size of the data that was written, the rest is zero.
+    pub valid_size: u64,
+    data_runs: &'a [u8],
+}
+
+/// Clusters of an attribute, that are sparse when they have no location.
+pub struct DataRun {
+    pub first_cluster: u64,
+    pub count: u64,
+    pub location: Option<u64>,
+}
+
+impl NonResident<'_> {
+    pub fn data_runs(&self) -> Result<Vec<DataRun>> {
+        let mut runs = Vec::new();
+        let (mut offset, mut first_cluster, mut location) = (0, self.first_cluster, 0i64);
+        while let Some(sizes) = self.data_runs.get(offset).copied().filter(|sizes| *sizes != 0) {
+            let (count_size, location_size) = ((sizes & 15) as usize, (sizes >> 4) as usize);
+            if count_size > 8 || location_size > 8 {
+                return Err("invalid data run".into());
+            }
+            let mut value = [0; 8];
+            value[..count_size].copy_from_slice(self.data_runs.at(offset + 1, count_size)?);
+            let count = u64::from_le_bytes(value);
+            let data = self.data_runs.at(offset + 1 + count_size, location_size)?;
+            let is_negative = data.last().is_some_and(|byte| byte >> 7 != 0);
+            let mut value = [if is_negative { 0xff } else { 0 }; 8];
+            value[..location_size].copy_from_slice(data);
+            location = location.wrapping_add(i64::from_le_bytes(value));
+            runs.push(DataRun { first_cluster, count, location: (location_size > 0).then_some(location as u64) });
+            first_cluster = first_cluster.checked_add(count).ok_or("invalid data run")?;
+            offset += 1 + count_size + location_size;
+        }
+        Ok(runs)
+    }
 }
 
 pub struct FileName {
@@ -88,7 +133,19 @@ impl MftEntry {
                 characters => utf16z(d.at(d.u16(10)? as usize, characters * 2)?),
             };
             let data = if is_resident { d.at(d.u16(20)? as usize, d.u32(16)? as usize)? } else { &[] };
-            attributes.push(Attribute { kind: d.u32(0)?, name, is_resident, data });
+            let non_resident = match is_resident {
+                true => None,
+                false => Some(NonResident {
+                    first_cluster: d.u64(16)?,
+                    is_compressed: d.u16(12)? & 0xff != 0 && d.u16(34)? != 0,
+                    compression_unit: 1 << (d.u16(34)? & 15),
+                    // Only the first part of an attribute has valid sizes.
+                    size: if d.len() >= 64 { d.u64(48)? } else { 0 },
+                    valid_size: if d.len() >= 64 { d.u64(56)? } else { 0 },
+                    data_runs: d.tail(d.u16(32)? as usize),
+                }),
+            };
+            attributes.push(Attribute { kind: d.u32(0)?, name, data, non_resident });
             offset += size;
         }
         Ok(attributes)

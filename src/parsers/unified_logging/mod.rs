@@ -385,7 +385,7 @@ struct TimeSync {
 
 /// Reads the time synchronization records of a boot.
 fn read_timesync(directory: &Entry, boot_identifier: &Uuid) -> Parsed<Option<TimeSync>> {
-    let mut files = directory.fs.clone().list(&directory.path).map_err(|error| error.to_string())?;
+    let mut files = directory.list().map_err(|error| error.to_string())?;
     files.retain(|file| file.name().to_lowercase().ends_with(".timesync"));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let mut timesync: Option<TimeSync> = None;

@@ -221,6 +221,8 @@ pub fn parse_usnjrnl(ctx: &Ctx) -> Result<()> {
     if !name.ends_with("$j") && !name.contains("usnjrnl") {
         return Err(Error::WrongParser);
     }
+    // The start of a journal in a file system is sparse and not part of the data.
+    let base = ctx.entry.size.map_or(0, |size| size as usize - ctx.data.len());
     ctx.data.par_chunks(BLOCK_SIZE).enumerate().for_each(|(index, block)| {
         let mut offset = 0;
         while let Ok(size) = block.u32(offset) {
@@ -228,10 +230,11 @@ pub fn parse_usnjrnl(ctx: &Ctx) -> Result<()> {
             if size == 0 {
                 break;
             }
-            match usn_record(block.tail(offset), size, index * BLOCK_SIZE + offset) {
+            // Plaso reports the offset of the end of the record.
+            match usn_record(block.tail(offset), size, base + index * BLOCK_SIZE + offset + size) {
                 Ok(event) => ctx.emit(NAME, event),
                 Err(e) => {
-                    ctx.warn(NAME, format!("unable to parse record at offset: {} with error: {}", index * BLOCK_SIZE + offset, e));
+                    ctx.warn(NAME, format!("unable to parse record at offset: {} with error: {}", base + index * BLOCK_SIZE + offset, e));
                     break;
                 }
             }

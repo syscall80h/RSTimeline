@@ -8,41 +8,46 @@ mod compression;
 mod datetime;
 mod engine;
 mod ese;
+mod ext;
 mod formatters;
+mod image;
 mod msie_zones;
 mod ntfs;
+mod ntfs_volume;
 mod output;
 mod parsers;
 mod pe;
 mod plist;
 mod presets;
 mod regf;
+mod source;
 mod sqlite;
 mod system;
 mod text;
 mod value;
 mod vfs;
+mod vshadow;
 mod windows_tables;
 mod winevt_rc;
 
 use anyhow::{bail, Context, Result};
-use archive::ArchiveFileSystem;
 use clap::Parser;
 use engine::{App, Hasher, Options, ParserFilter};
 use output::{Format, Sink};
-use std::path::{Path, PathBuf};
+use source::{Selection, Selections};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use vfs::{DerivedFileSystem, Entry, FileSystem, Kind, OsFileSystem};
+use std::sync::Mutex;
+use system::System;
 
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-/// Extracts a super timeline from directories, archives and files.
+/// Extracts a super timeline from directories, archives, disk images and files.
 #[derive(Parser)]
 #[command(version, about)]
 struct Arguments {
-    /// File or directory to process.
+    /// Directory, archive, disk image or other file to process.
     #[arg(required_unless_present = "list_parsers")]
     source: Option<PathBuf>,
 
@@ -69,6 +74,22 @@ struct Arguments {
     /// Comma separated types of archives in the source to process: tar, zip, all or none.
     #[arg(long, value_delimiter = ',', default_value = "none")]
     archives: Vec<String>,
+
+    /// Partitions of a disk image to process, such as "1,3..5" or "all".
+    #[arg(long, default_value = "all", value_parser = Selection::parse)]
+    partitions: Selection,
+
+    /// Logical volumes of a disk image to process, such as "1,3..5" or "all".
+    #[arg(long, default_value = "all", value_parser = Selection::parse)]
+    volumes: Selection,
+
+    /// Volume shadow copies of a disk image to process, such as "1,3..5", "all" or "none".
+    #[arg(long, default_value = "none", value_parser = Selection::parse)]
+    vss_stores: Selection,
+
+    /// Do not process the current volume when volume shadow copies are selected.
+    #[arg(long)]
+    vss_only: bool,
 
     /// Comma separated hashes to calculate for every file, or "none".
     #[arg(long, value_delimiter = ',', default_value = "sha256")]
@@ -137,27 +158,6 @@ fn archive_types(names: &[String]) -> Result<Vec<String>> {
     }
 }
 
-/// Opens the source: a directory, an archive or another file.
-fn open_source(path: &Path) -> Result<Entry> {
-    let file = OsFileSystem::new(path).lookup(&path.to_string_lossy()).context("unable to open source")?;
-    if file.kind == Kind::Directory {
-        return Ok(file);
-    }
-    let data = file.read().context("unable to read source")?;
-    let (container, data) = match compression::decompress_stream(&data) {
-        Some((type_indicator, content)) => {
-            let content = DerivedFileSystem::entry(&file, type_indicator, content.context("unable to decompress source")?);
-            let data = content.read()?;
-            (content, data)
-        }
-        None => (file.clone(), data),
-    };
-    if archive::archive_type(&data).is_none() {
-        return Ok(file);
-    }
-    ArchiveFileSystem::open(&container, Arc::new(data)).context("unable to read archive")
-}
-
 fn parser_filter(names: &[String]) -> ParserFilter {
     let mut filter = ParserFilter::default();
     for name in names.iter().map(|name| name.trim().to_lowercase()).filter(|name| name != "all") {
@@ -218,17 +218,26 @@ fn main() -> Result<()> {
     if let Some(path) = &arguments.temporary_directory {
         let _ = tempfile::env::override_temp_dir(path);
     }
-    let root = open_source(&source)?;
-    let systems = system::find_systems(&root);
+    let selections = Selections {
+        partitions: arguments.partitions.clone(),
+        volumes: arguments.volumes.clone(),
+        snapshots: arguments.vss_stores.clone(),
+        only_snapshots: arguments.vss_only,
+    };
+    let roots = source::open(&source, &selections)?;
+    let systems: Vec<System> = roots.iter().flat_map(system::find_systems).collect();
     for system in systems.iter().filter(|system| !arguments.quiet && (system.is_image || arguments.timezone.is_none())) {
         if let Some(time_zone) = system.time_zone {
-            eprintln!("{}: local times are in time zone {}", system.root.path, time_zone);
+            eprintln!("{}: local times are in time zone {}", engine::display_name(&system.root), time_zone);
         }
     }
     let mut names = arguments.parsers.clone();
     // Like Plaso, only the operating system at the root of a directory or disk image determines the presets.
-    let is_archive = matches!(root.fs.type_indicator(), "TAR" | "ZIP");
-    if let Some(system) = systems.iter().find(|system| names.is_empty() && system.root.path == root.path && !is_archive) {
+    let is_root = |system: &System| {
+        let is_archive = matches!(system.root.fs.type_indicator(), "TAR" | "ZIP");
+        !is_archive && (system.is_image && system.root.path.len() == 1 || system.root.path == roots[0].path)
+    };
+    if let Some(system) = systems.iter().find(|system| names.is_empty() && is_root(system)) {
         names.extend(system.presets().into_iter().map(str::to_owned));
         if !names.is_empty() && !arguments.quiet {
             eprintln!("{} detected, using presets: {} (--parsers all for all parsers)", system.family, names.join(", "));
@@ -262,7 +271,7 @@ fn main() -> Result<()> {
         warnings: AtomicU64::new(0),
     };
 
-    app.process_tree(root);
+    app.process_trees(roots);
 
     let extracted = started.elapsed();
     let App { sink, files, bytes, warnings, options, .. } = app;

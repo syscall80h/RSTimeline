@@ -34,6 +34,8 @@ pub enum Kind {
     File,
     Directory,
     Link,
+    BlockDevice,
+    CharacterDevice,
     Device,
     Pipe,
     Socket,
@@ -46,6 +48,8 @@ impl Kind {
             Kind::File => "file",
             Kind::Directory => "directory",
             Kind::Link => "link",
+            Kind::BlockDevice => "block_device",
+            Kind::CharacterDevice => "character_device",
             Kind::Device => "device",
             Kind::Pipe => "pipe",
             Kind::Socket => "socket",
@@ -78,9 +82,37 @@ pub struct Entry {
     pub times: Times,
     /// Name of an alternate data stream.
     pub stream: Option<String>,
+    /// Index of the attribute with the name of an NTFS file.
+    pub name_attribute: Option<usize>,
+    /// Names of the extended attributes.
+    pub attribute_names: Vec<String>,
 }
 
 impl Entry {
+    /// Creates an entry without metadata.
+    pub fn new(fs: Arc<dyn FileSystem>, path: String, kind: Kind) -> Entry {
+        Entry {
+            fs,
+            path,
+            kind,
+            size: None,
+            inode: None,
+            mode: None,
+            owner: None,
+            group: None,
+            links: None,
+            times: Times::default(),
+            stream: None,
+            name_attribute: None,
+            attribute_names: Vec::new(),
+        }
+    }
+
+    /// Returns the entries of a directory.
+    pub fn list(&self) -> io::Result<Vec<Entry>> {
+        self.fs.clone().list(self)
+    }
+
     pub fn name(&self) -> &str {
         self.path.trim_end_matches(self.fs.separator()).rsplit(self.fs.separator()).next().unwrap_or("")
     }
@@ -117,6 +149,10 @@ pub trait FileSystem: Send + Sync {
     fn separator(&self) -> char {
         '/'
     }
+    /// Text in front of the type in displayed names, such as "VSS1:".
+    fn display_prefix(&self) -> String {
+        String::new()
+    }
     /// Path of the source within the file system.
     fn root(&self) -> &str {
         ""
@@ -129,7 +165,7 @@ pub trait FileSystem: Send + Sync {
     fn container(&self) -> Option<&Entry> {
         None
     }
-    fn list(self: Arc<Self>, directory: &str) -> io::Result<Vec<Entry>>;
+    fn list(self: Arc<Self>, directory: &Entry) -> io::Result<Vec<Entry>>;
     fn lookup(self: Arc<Self>, path: &str) -> Option<Entry>;
     fn read(&self, entry: &Entry) -> io::Result<Data>;
     /// Target of a symbolic link.
@@ -151,25 +187,15 @@ impl OsFileSystem {
     fn entry(self: Arc<Self>, path: &Path) -> Option<Entry> {
         let metadata = std::fs::symlink_metadata(path).ok()?;
         let file_type = metadata.file_type();
-        let mut entry = Entry {
-            fs: self,
-            path: path.to_string_lossy().into_owned(),
-            kind: if file_type.is_symlink() {
-                Kind::Link
-            } else if file_type.is_dir() {
-                Kind::Directory
-            } else {
-                Kind::File
-            },
-            size: Some(metadata.len()),
-            inode: None,
-            mode: None,
-            owner: None,
-            group: None,
-            links: None,
-            times: Times::default(),
-            stream: None,
+        let kind = if file_type.is_symlink() {
+            Kind::Link
+        } else if file_type.is_dir() {
+            Kind::Directory
+        } else {
+            Kind::File
         };
+        let mut entry = Entry::new(self, path.to_string_lossy().into_owned(), kind);
+        entry.size = Some(metadata.len());
         set_platform_metadata(&mut entry, &metadata, path);
         Some(entry)
     }
@@ -215,9 +241,9 @@ impl FileSystem for OsFileSystem {
     fn root(&self) -> &str {
         &self.root
     }
-    fn list(self: Arc<Self>, directory: &str) -> io::Result<Vec<Entry>> {
+    fn list(self: Arc<Self>, directory: &Entry) -> io::Result<Vec<Entry>> {
         let mut entries = Vec::new();
-        for item in std::fs::read_dir(directory)? {
+        for item in std::fs::read_dir(&directory.path)? {
             if let Some(entry) = self.clone().entry(&item?.path()) {
                 entries.push(entry);
             }
@@ -258,25 +284,15 @@ pub struct DerivedFileSystem {
 impl DerivedFileSystem {
     /// Returns the contents of a compressed file.
     pub fn entry(container: &Entry, type_indicator: &'static str, content: Decompressed) -> Entry {
-        let size = Some(content.data.len() as u64);
-        Entry {
-            fs: Arc::new(DerivedFileSystem {
-                type_indicator,
-                parent: path_spec(container),
-                container: container.clone(),
-                data: Arc::new(content.data),
-            }),
-            path: container.path.clone(),
-            kind: Kind::File,
-            size,
-            inode: None,
-            mode: None,
-            owner: None,
-            group: None,
-            links: None,
-            times: Times { modification: content.modification_time, ..Default::default() },
-            stream: None,
-        }
+        let size = content.data.len() as u64;
+        let fs = Arc::new(DerivedFileSystem {
+            type_indicator,
+            parent: path_spec(container),
+            container: container.clone(),
+            data: Arc::new(content.data),
+        });
+        let times = Times { modification: content.modification_time, ..Default::default() };
+        Entry { size: Some(size), times, ..Entry::new(fs, container.path.clone(), Kind::File) }
     }
 }
 
@@ -290,7 +306,7 @@ impl FileSystem for DerivedFileSystem {
     fn container(&self) -> Option<&Entry> {
         Some(&self.container)
     }
-    fn list(self: Arc<Self>, _directory: &str) -> io::Result<Vec<Entry>> {
+    fn list(self: Arc<Self>, _directory: &Entry) -> io::Result<Vec<Entry>> {
         Ok(Vec::new())
     }
     fn lookup(self: Arc<Self>, _path: &str) -> Option<Entry> {

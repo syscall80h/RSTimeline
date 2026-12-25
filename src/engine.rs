@@ -6,6 +6,8 @@ use crate::output::{EventContext, Moment, Sink, StreamFields};
 use crate::parsers::{self, Parser};
 use crate::archive::ArchiveFileSystem;
 use crate::system::{find_system, System};
+use crate::ntfs::INDEX_MASK;
+use crate::ntfs_volume::metadata_file;
 use crate::value::{EventData, Value};
 use crate::vfs::{Data, DerivedFileSystem, Entry, Kind};
 use crate::winevt_rc::WinevtResources;
@@ -153,15 +155,17 @@ pub fn path_spec(entry: &Entry) -> String {
     if let Some(stream) = &entry.stream {
         fields.push(("data_stream", json_string(stream)));
     }
-    if indicator == "NTFS" {
-        fields.push(("mft_entry", (entry.inode.unwrap_or(0) & 0xffff_ffff_ffff).to_string()));
-    } else if !matches!(indicator, "OS" | "GZIP" | "TAR" | "ZIP") && compression.is_none() {
-        if let Some(inode) = entry.inode {
-            fields.push(("inode", inode.to_string()));
-        }
+    if let Some(inode) = entry.inode.filter(|_| indicator == "EXT") {
+        fields.push(("inode", inode.to_string()));
     }
     if indicator != "GZIP" && compression.is_none() {
         fields.push(("location", json_string(&entry.path)));
+    }
+    if indicator == "NTFS" {
+        if let Some(index) = entry.name_attribute {
+            fields.push(("mft_attribute", index.to_string()));
+        }
+        fields.push(("mft_entry", (entry.inode.unwrap_or(0) & INDEX_MASK).to_string()));
     }
     if let Some(parent) = entry.fs.parent_path_spec() {
         fields.push(("parent", parent.to_owned()));
@@ -179,7 +183,7 @@ pub fn location(entry: &Entry) -> String {
 }
 
 pub fn display_name(entry: &Entry) -> String {
-    format!("{}:{}", entry.fs.type_indicator(), location(entry))
+    format!("{}{}:{}", entry.fs.display_prefix(), entry.fs.type_indicator(), location(entry))
 }
 
 fn hash_fields(hashers: &[Hasher], data: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
@@ -374,14 +378,18 @@ impl App {
         self.options.parser_filter.enabled(name)
     }
 
-    /// Walks a directory tree and processes all entries in parallel.
-    pub fn process_tree(&self, root: Entry) {
-        rayon::scope(|scope| self.spawn(scope, root, 0));
+    /// Walks directory trees and processes all entries in parallel.
+    pub fn process_trees(&self, roots: Vec<Entry>) {
+        rayon::scope(|scope| {
+            for root in roots {
+                scope.spawn(move |scope| self.spawn(scope, root, 0));
+            }
+        });
     }
 
     fn spawn<'s>(&'s self, scope: &rayon::Scope<'s>, entry: Entry, depth: usize) {
         if entry.kind == Kind::Directory && depth < 255 {
-            match entry.fs.clone().list(&entry.path) {
+            match entry.list() {
                 Ok(children) => {
                     for child in children {
                         scope.spawn(move |scope| self.spawn(scope, child, depth + 1));
@@ -406,6 +414,9 @@ impl App {
 
     fn process(&self, entry: &Entry) {
         self.files.fetch_add(1, Ordering::Relaxed);
+        if let Some(parser) = metadata_file(entry) {
+            return self.process_metadata_file(entry, parser);
+        }
         if entry.kind != Kind::File {
             if entry.stream.is_none() && self.enabled("filestat") {
                 parsers::filestat::parse(&Ctx::new(self, entry, &[], &[]));
@@ -446,9 +457,29 @@ impl App {
         drop(ctx);
         if is_archive {
             match ArchiveFileSystem::open(entry, Arc::new(data)) {
-                Ok(root) => self.process_tree(root),
+                Ok(root) => self.process_trees(vec![root]),
                 Err(e) => self.warn(&display_name(entry), "", format!("unable to read archive: {}", e)),
             }
+        }
+    }
+
+    /// Processes a file with the structure of a file system, most of which have only metadata of interest.
+    fn process_metadata_file(&self, entry: &Entry, parser: Option<&str>) {
+        if entry.stream.is_none() && self.enabled("filestat") {
+            let mut ctx = Ctx::new(self, entry, &[], &[]);
+            ctx.stream.json.clear();
+            parsers::filestat::parse(&ctx);
+        }
+        let Some(parser) = self.parsers.iter().find(|item| Some(item.name) == parser) else { return };
+        let result = entry.read().map_err(|e| format!("unable to read file: {}", e)).and_then(|data| {
+            self.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+            (parser.parse)(&Ctx::new(self, entry, &data, &[])).map_err(|e| match e {
+                Error::WrongParser => "unsupported data".to_owned(),
+                Error::Failure(message) => message,
+            })
+        });
+        if let Err(message) = result {
+            self.warn(&display_name(entry), parser.name, message);
         }
     }
 

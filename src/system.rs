@@ -42,7 +42,7 @@ struct Finder {
 impl Finder {
     fn children(&mut self, directory: &Entry) -> &HashMap<String, Entry> {
         self.directories.entry(directory.path.clone()).or_insert_with(|| {
-            let children = directory.fs.clone().list(&directory.path).unwrap_or_default();
+            let children = directory.list().unwrap_or_default();
             children.into_iter().map(|child| (child.name().to_lowercase(), child)).collect()
         })
     }

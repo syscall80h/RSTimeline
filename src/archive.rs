@@ -136,7 +136,8 @@ impl ArchiveFileSystem {
             let kind = match entry_type {
                 tar::EntryType::Directory => Kind::Directory,
                 tar::EntryType::Link | tar::EntryType::Symlink => Kind::Link,
-                tar::EntryType::Char | tar::EntryType::Block => Kind::Device,
+                tar::EntryType::Char => Kind::CharacterDevice,
+                tar::EntryType::Block => Kind::BlockDevice,
                 tar::EntryType::Fifo => Kind::Pipe,
                 _ => Kind::File,
             };
@@ -190,18 +191,15 @@ impl ArchiveFileSystem {
     }
 
     fn entry(self: Arc<Self>, path: &str, member: Option<&Member>) -> Entry {
+        let entry = Entry::new(self.clone(), path.to_owned(), member.map_or(Kind::Directory, |member| member.kind));
+        let Some(member) = member else { return entry };
         Entry {
-            path: path.to_owned(),
-            kind: member.map_or(Kind::Directory, |member| member.kind),
-            size: member.map(|member| member.size),
-            inode: None,
-            mode: member.and_then(|member| member.mode),
-            owner: member.and_then(|member| member.owner),
-            group: member.and_then(|member| member.group),
-            links: None,
-            times: Times { modification: member.and_then(|member| member.modification.clone()), ..Default::default() },
-            stream: None,
-            fs: self,
+            size: Some(member.size),
+            mode: member.mode,
+            owner: member.owner,
+            group: member.group,
+            times: Times { modification: member.modification.clone(), ..Default::default() },
+            ..entry
         }
     }
 }
@@ -232,9 +230,9 @@ impl FileSystem for ArchiveFileSystem {
         Some(&self.container)
     }
 
-    fn list(self: Arc<Self>, directory: &str) -> io::Result<Vec<Entry>> {
+    fn list(self: Arc<Self>, directory: &Entry) -> io::Result<Vec<Entry>> {
         let mut entries = Vec::new();
-        for path in self.children.get(directory.trim_end_matches('/')).into_iter().flatten() {
+        for path in self.children.get(directory.path.trim_end_matches('/')).into_iter().flatten() {
             let member = self.members.get(path);
             if let Some(file) = member.filter(|member| member.kind != Kind::Directory) {
                 entries.push(self.clone().entry(path, Some(file)));
