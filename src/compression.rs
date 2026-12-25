@@ -51,6 +51,11 @@ pub fn zlib(data: &[u8]) -> io::Result<Vec<u8>> {
     read_all(flate2::read::ZlibDecoder::new(data))
 }
 
+pub fn zstd(data: &[u8]) -> io::Result<Vec<u8>> {
+    let decoder = ruzstd::StreamingDecoder::new(data);
+    read_all(decoder.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?)
+}
+
 /// Decompresses LZXPRESS with Huffman encoding ([MS-XCA] 2.1).
 pub fn lzxpress_huffman(data: &[u8], size: usize) -> Option<Vec<u8>> {
     use crate::bytes::Bytes;

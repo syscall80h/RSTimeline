@@ -8,6 +8,7 @@ use crate::vfs::Entry;
 
 pub mod bencode;
 pub mod bodyfile;
+pub mod bsm;
 pub mod chrome;
 pub mod cookies;
 pub mod czip;
@@ -19,7 +20,9 @@ pub mod ivanti_vc0;
 pub mod java_idx;
 pub mod jsonl;
 pub mod lnk;
+pub mod macos;
 pub mod mft;
+pub mod mobile;
 pub mod msiecf;
 pub mod olecf;
 pub mod onedrive;
@@ -29,9 +32,13 @@ pub mod plist;
 pub mod pls_recall;
 pub mod prefetch;
 pub mod shell_items;
+pub mod spotlight;
 pub mod sqlite;
 pub mod sqlite_hooks;
+pub mod systemd_journal;
 pub mod text;
+pub mod unix;
+pub mod utmp;
 pub mod wincc;
 pub mod windows_defender;
 pub mod windows_metadata;
@@ -65,20 +72,29 @@ const fn tried(name: &'static str, parse: fn(&Ctx) -> Result<()>) -> Parser {
 
 pub fn all(filter: &ParserFilter) -> Vec<Parser> {
     let parsers = vec![
+        tried("android_app_usage", mobile::parse_app_usage),
+        signed("asl_log", &[(0, b"ASL DB\0\0\0\0\0\0")], macos::parse_asl),
         tried("bencode", bencode::parse),
         signed("binary_cookies", &[(0, b"cook\0")], cookies::parse_binary_cookies),
         tried("bodyfile", bodyfile::parse),
+        tried("bsm_log", bsm::parse),
         signed("chrome_cache", &[(0, b"\xc3\xca\x03\xc1")], chrome::parse_cache),
         tried("chrome_preferences", chrome::parse_preferences),
+        tried("cups_ipp", unix::parse_cups_ipp),
         signed("custom_destinations", &[(-4, b"\xab\xfb\xbf\xba")], lnk::parse_custom_destinations),
         tried("czip", czip::parse),
+        tried("discord_ios", mobile::parse_discord),
         signed("esedb", &[(4, b"\xef\xcd\xab\x89")], esedb::parse),
         tried("firefox_cache", firefox_cache::parse_cache1),
         tried("firefox_cache2", firefox_cache::parse_cache2),
+        tried("fish_history", unix::parse_fish_history),
+        signed("fseventsd", &[(0, b"1SLD"), (0, b"2SLD")], macos::parse_fseventsd),
         tried("ivanti_vc0", ivanti_vc0::parse),
         tried("java_idx", java_idx::parse),
         tried("jsonl", jsonl::parse),
         signed("lnk", &[(4, b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F")], lnk::parse),
+        signed("locate_database", &[(0, b"\0mlocate")], unix::parse_locate_database),
+        signed("mac_keychain", &[(0, b"kych")], macos::parse_keychain),
         tried("mcafee_protection", dsv::parse_mcafee),
         signed("mft", &[(0, b"FILE")], mft::parse),
         signed("msiecf", &[(0, b"Client UrlCache MMF Ver ")], msiecf::parse),
@@ -96,8 +112,10 @@ pub fn all(filter: &ParserFilter) -> Vec<Parser> {
         tried("pls_recall", pls_recall::parse),
         signed("prefetch", &[(4, b"SCCA"), (0, b"MAM\x04")], prefetch::parse),
         tried("simatic_s7", wincc::parse_simatic_s7),
+        signed("spotlight_storedb", &[(0, b"8tsd")], spotlight::parse),
         signed("sqlite", &[(0, b"SQLite format 3")], sqlite::parse),
         tried("symantec_scanlog", dsv::parse_symantec),
+        signed("systemd_journal", &[(0, b"LPKSHHRH")], systemd_journal::parse),
         tried("text", text::parse),
         tried("trendmicro_url", dsv::parse_trend_micro_web_reputation),
         tried("trendmicro_vd", dsv::parse_trend_micro_virus_detection),
@@ -112,6 +130,8 @@ pub fn all(filter: &ParserFilter) -> Vec<Parser> {
         tried("recycle_bin_info2", windows_metadata::parse_recycle_bin_info2),
         tried("rplog", windows_metadata::parse_restore_point),
         tried("usnjrnl", mft::parse_usnjrnl),
+        tried("utmp", utmp::parse_utmp),
+        signed("utmpx", &[(0, b"utmpx-1.00\0")], utmp::parse_utmpx),
         tried("winjob", windows_metadata::parse_winjob),
     ];
     parsers.into_iter().filter(|p| filter.enabled(p.name)).collect()

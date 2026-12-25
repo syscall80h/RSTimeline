@@ -16,6 +16,7 @@ pub enum Value {
     Static(&'static str),
     Bytes(Vec<u8>),
     List(Vec<Value>),
+    Map(Vec<(&'static str, Value)>),
     DateTime(Dt),
     DateTimes(Vec<Dt>),
 }
@@ -129,6 +130,7 @@ impl Value {
             Value::Static(v) => !v.is_empty(),
             Value::Bytes(v) => !v.is_empty(),
             Value::List(v) => !v.is_empty(),
+            Value::Map(v) => !v.is_empty(),
             Value::DateTime(_) => true,
             Value::DateTimes(v) => !v.is_empty(),
         }
@@ -163,6 +165,16 @@ impl Value {
                     item.write_repr(out);
                 }
                 out.push(']');
+            }
+            Value::Map(items) => {
+                out.push('{');
+                for (index, (name, item)) in items.iter().enumerate() {
+                    out.push_str(if index > 0 { ", " } else { "" });
+                    write_py_str_repr(name, out);
+                    out.push_str(": ");
+                    item.write_repr(out);
+                }
+                out.push('}');
             }
         }
     }

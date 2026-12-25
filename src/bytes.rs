@@ -100,7 +100,6 @@ pub fn until_nul(data: &[u8]) -> &[u8] {
     &data[..memchr::memchr(0, data).unwrap_or(data.len())]
 }
 
-/// Decodes a UTF-8 string up to the end-of-string character.
 /// Decodes UTF-8 where invalid bytes are escaped as "\xNN".
 pub fn utf8_backslash(data: &[u8]) -> String {
     let mut text = String::with_capacity(data.len());
@@ -113,6 +112,7 @@ pub fn utf8_backslash(data: &[u8]) -> String {
     text
 }
 
+/// Decodes a UTF-8 string up to the end-of-string character.
 pub fn utf8z(data: &[u8]) -> String {
     String::from_utf8_lossy(until_nul(data)).into_owned()
 }
@@ -170,6 +170,12 @@ pub fn ipv6(address: &[u8; 16]) -> String {
         [0, 0, 0, 0, 0, 0xffff, high, low] => format!("::ffff:{:x}:{:x}", high, low),
         _ => address.to_string(),
     }
+}
+
+/// Formats an IPv6 address without shortening it.
+pub fn ipv6_full(address: &[u8; 16]) -> String {
+    let groups = std::net::Ipv6Addr::from(*address).segments();
+    groups.map(|group| format!("{:04x}", group)).join(":")
 }
 
 /// Decodes ASCII and escapes other bytes.

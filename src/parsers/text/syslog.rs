@@ -57,7 +57,7 @@ const TRADITIONAL: &str = concat!(
 );
 
 const SEVERITIES: [&str; 8] = ["EMERG", "ALERT", "CRIT", "ERR", "WARNING", "NOTICE", "INFO", "DEBUG"];
-const FACILITIES: [&str; 24] = [
+pub const FACILITIES: [&str; 24] = [
     "kernel message",
     "user-level message",
     "mail system",

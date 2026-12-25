@@ -126,6 +126,18 @@ pub fn write_json_value(value: &Value, out: &mut Vec<u8>) {
             }
             out.push(b']');
         }
+        Value::Map(items) => {
+            let mut items: Vec<_> = items.iter().collect();
+            items.sort_by_key(|(name, _)| *name);
+            out.push(b'{');
+            for (index, (name, item)) in items.into_iter().enumerate() {
+                out.extend_from_slice(if index > 0 { b", " } else { b"" });
+                write_json_str(name, out);
+                out.extend_from_slice(b": ");
+                write_json_value(item, out);
+            }
+            out.push(b'}');
+        }
     }
 }
 

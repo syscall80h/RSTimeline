@@ -10,6 +10,8 @@ mod viminfo;
 mod web;
 mod windows;
 
+pub use syslog::FACILITIES as SYSLOG_FACILITIES;
+
 use std::borrow::Cow;
 use std::sync::{LazyLock, OnceLock};
 
