@@ -12,6 +12,7 @@ mod msie_zones;
 mod ntfs;
 mod output;
 mod parsers;
+mod pe;
 mod regf;
 mod sqlite;
 mod value;

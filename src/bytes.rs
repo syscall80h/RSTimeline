@@ -159,3 +159,15 @@ pub fn ipv6(address: &[u8; 16]) -> String {
         _ => address.to_string(),
     }
 }
+
+/// Decodes ASCII and escapes other bytes.
+pub fn ascii(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len());
+    for byte in data {
+        match byte {
+            0..=0x7f => out.push(*byte as char),
+            _ => out.push_str(&format!("\\x{:02x}", byte)),
+        }
+    }
+    out
+}

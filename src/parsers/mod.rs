@@ -10,9 +10,12 @@ pub mod esedb;
 pub mod filestat;
 pub mod lnk;
 pub mod mft;
+pub mod msiecf;
 pub mod olecf;
+pub mod pe;
 pub mod prefetch;
 pub mod shell_items;
+pub mod windows_metadata;
 pub mod winevt;
 pub mod winevtx;
 pub mod winreg;
@@ -47,16 +50,22 @@ pub fn all(filter: &ParserFilter) -> Vec<Parser> {
         signed("esedb", &[(4, b"\xef\xcd\xab\x89")], esedb::parse),
         signed("lnk", &[(4, b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F")], lnk::parse),
         signed("mft", &[(0, b"FILE")], mft::parse),
+        signed("msiecf", &[(0, b"Client UrlCache MMF Ver ")], msiecf::parse),
         signed(
             "olecf",
             &[(0, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"), (0, b"\x0e\x11\xfc\r\xd0\xcf\x11\x0e")],
             olecf::parse,
         ),
+        signed("pe", &[(0, b"MZ")], pe::parse),
         signed("prefetch", &[(4, b"SCCA"), (0, b"MAM\x04")], prefetch::parse),
         signed("winevt", &[(4, b"LfLe")], winevt::parse),
         signed("winevtx", &[(0, b"ElfFile\0")], winevtx::parse),
         signed("winreg", &[(0, b"regf")], winreg::parse),
+        tried("recycle_bin", windows_metadata::parse_recycle_bin),
+        tried("recycle_bin_info2", windows_metadata::parse_recycle_bin_info2),
+        tried("rplog", windows_metadata::parse_restore_point),
         tried("usnjrnl", mft::parse_usnjrnl),
+        tried("winjob", windows_metadata::parse_winjob),
     ];
     parsers.into_iter().filter(|p| filter.enabled(p.name)).collect()
 }
