@@ -1,0 +1,97 @@
+# Tests every push to main. When the version in Cargo.toml has no tag yet, the executables are built and published as a
+# GitHub release, which creates the tag.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      is_new: ${{ steps.version.outputs.is_new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: version
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
+          tag=$(git ls-remote --tags origin "refs/tags/v$version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "is_new=$([ -z "$tag" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - run: rustup update --no-self-update stable
+      - run: cargo test --locked --profile fast
+
+  build:
+    needs: test
+    if: needs.test.outputs.is_new == 'true'
+    strategy:
+      matrix:
+        include:
+          # Linked statically, runs on every distribution.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      NAME: rstimeline-${{ needs.test.outputs.version }}-${{ matrix.target }}
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      # No Visual C++ runtime has to be installed on Windows.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup update --no-self-update stable && rustup target add "$TARGET"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+      # The runner has an ARM processor and does not run the tests of the other architecture.
+      - if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test --locked --profile fast --target "$TARGET"
+      - run: cargo build --locked --release --target "$TARGET"
+      - run: |
+          mkdir "$NAME"
+          cp README.md LICENSE NOTICE "$NAME"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/$TARGET/release/rstimeline.exe" "$NAME"
+            7z a "$NAME.zip" "$NAME"
+          else
+            cp "target/$TARGET/release/rstimeline" "$NAME"
+            tar -czf "$NAME.tar.gz" "$NAME"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.NAME }}.*
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.test.outputs.version }}
+        run: |
+          cd files
+          sha256sum -- * > SHA256SUMS
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes -- *

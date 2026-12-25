@@ -13,6 +13,11 @@ Measured on a computer with 4 processor cores, compared with Plaso 20261121:
 | NTFS image with the test files of Plaso, 189 MiB     | 261 496   | 0.6 s      | 138 s                          |
 | Directory with 6 copies of all test files, 4.2 GiB   | 5 128 401 | 14 s       | not measured                   |
 
+## Install
+
+Executables for Linux, Windows and macOS are attached to every [release](https://github.com/syscall80h/RSTimeline/releases),
+with their SHA-256 hashes. They have no dependencies.
+
 ## Build
 
 A recent stable [Rust](https://www.rust-lang.org/tools/install) toolchain and a C compiler (for the bundled SQLite) are
@@ -116,6 +121,9 @@ read when they are larger than their volume.
 ```
 cargo test
 ```
+
+To publish a release, change `version` in `Cargo.toml` and push to `main`: when the tests pass, GitHub Actions builds the
+executables, creates the tag and publishes them. Other pushes to `main` are only tested.
 
 The formatters, timeliner definitions, presets and event message database in `data` come from Plaso. RSTimeline is not
 affiliated with the Plaso project. It is licensed under the Apache License 2.0, see [LICENSE](LICENSE) and
