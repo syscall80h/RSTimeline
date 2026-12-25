@@ -1,0 +1,127 @@
+//! Bounds checked access to binary data.
+
+use std::fmt;
+
+/// The data ended before the value that was read.
+#[derive(Clone, Copy, Debug)]
+pub struct Truncated;
+
+impl fmt::Display for Truncated {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("unexpected end of data")
+    }
+}
+impl From<Truncated> for String {
+    fn from(e: Truncated) -> String {
+        e.to_string()
+    }
+}
+
+type R<T> = Result<T, Truncated>;
+
+macro_rules! integers {
+    ($($name:ident $be:ident $t:ty),*) => {
+        $(
+            fn $name(&self, offset: usize) -> R<$t> {
+                self.array(offset).map(<$t>::from_le_bytes)
+            }
+            fn $be(&self, offset: usize) -> R<$t> {
+                self.array(offset).map(<$t>::from_be_bytes)
+            }
+        )*
+    };
+}
+
+pub trait Bytes {
+    fn array<const N: usize>(&self, offset: usize) -> R<[u8; N]>;
+    /// Returns `size` bytes at `offset`.
+    fn at(&self, offset: usize, size: usize) -> R<&[u8]>;
+    /// Returns everything from `offset`, nothing when it is out of bounds.
+    fn tail(&self, offset: usize) -> &[u8];
+    integers!(u16 u16be u16, u32 u32be u32, u64 u64be u64, i16 i16be i16, i32 i32be i32, i64 i64be i64, f32 f32be f32, f64 f64be f64);
+
+    fn byte(&self, offset: usize) -> R<u8> {
+        self.array::<1>(offset).map(|a| a[0])
+    }
+}
+
+impl Bytes for [u8] {
+    #[inline]
+    fn array<const N: usize>(&self, offset: usize) -> R<[u8; N]> {
+        self.get(offset..).and_then(|d| d.get(..N)).map(|d| d.try_into().unwrap()).ok_or(Truncated)
+    }
+    #[inline]
+    fn at(&self, offset: usize, size: usize) -> R<&[u8]> {
+        self.get(offset..).and_then(|d| d.get(..size)).ok_or(Truncated)
+    }
+    fn tail(&self, offset: usize) -> &[u8] {
+        self.get(offset..).unwrap_or(&[])
+    }
+}
+
+/// Decodes all UTF-16 little-endian code units.
+pub fn utf16(data: &[u8]) -> String {
+    char::decode_utf16(data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])))
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
+}
+
+pub fn utf16be(data: &[u8]) -> String {
+    char::decode_utf16(data.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])))
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
+}
+
+/// Size in bytes of a UTF-16 string up to the end-of-string character.
+pub fn utf16_len(data: &[u8]) -> usize {
+    data.chunks_exact(2).position(|c| c == [0, 0]).map_or(data.len() & !1, |i| i * 2)
+}
+
+/// Decodes a UTF-16 little-endian string up to the end-of-string character.
+pub fn utf16z(data: &[u8]) -> String {
+    utf16(&data[..utf16_len(data)])
+}
+
+/// Returns the bytes up to the end-of-string character.
+pub fn until_nul(data: &[u8]) -> &[u8] {
+    &data[..memchr::memchr(0, data).unwrap_or(data.len())]
+}
+
+/// Decodes a UTF-8 string up to the end-of-string character.
+pub fn utf8z(data: &[u8]) -> String {
+    String::from_utf8_lossy(until_nul(data)).into_owned()
+}
+
+/// Decodes a Windows code page 1252 string up to the end-of-string character.
+pub fn cp1252z(data: &[u8]) -> String {
+    cp1252(until_nul(data))
+}
+
+pub fn cp1252(data: &[u8]) -> String {
+    encoding_rs::WINDOWS_1252.decode_without_bom_handling(data).0.into_owned()
+}
+
+/// Formats a little-endian GUID without braces.
+pub fn guid(d: &[u8]) -> String {
+    if d.len() < 16 {
+        return String::new();
+    }
+    let be = [d[3], d[2], d[1], d[0], d[5], d[4], d[7], d[6], d[8], d[9], d[10], d[11], d[12], d[13], d[14], d[15]];
+    guid_be(&be)
+}
+
+/// Formats a big-endian GUID without braces.
+pub fn guid_be(d: &[u8]) -> String {
+    let h = hex(d);
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+pub fn hex(data: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(data.len() * 2);
+    for b in data {
+        out.push(DIGITS[(b >> 4) as usize] as char);
+        out.push(DIGITS[(b & 15) as usize] as char);
+    }
+    out
+}
