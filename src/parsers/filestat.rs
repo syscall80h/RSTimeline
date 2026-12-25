@@ -17,7 +17,7 @@ pub fn parse(ctx: &Ctx) {
         .set("file_system_type", entry.fs.type_name())
         .set("filename", location(entry))
         .set("group_identifier", entry.group)
-        .set("inode", entry.inode)
+        .set("inode", entry.inode.map(|inode| inode.to_string()))
         .set("is_allocated", true)
         .set("mode", entry.mode)
         .set("modification_time", entry.times.modification.clone())

@@ -768,7 +768,10 @@ fn user_assist(reg: &Reg, key: &Key) -> R {
             let segments: Vec<&str> = name.split('\\').map(|s| known_folder(s).unwrap_or(s)).collect();
             name = segments.join("\\");
             if name.contains('%') {
-                name = expand_windows_path(&name, &reg.ctx.app.resources.evidence.environment);
+                // Like Plaso, only the variables of a system in a disk image are known.
+                let system = reg.ctx.system.filter(|system| system.is_image);
+                let environment = system.map(|system| system.resources.environment.clone()).unwrap_or_default();
+                name = expand_windows_path(&name, &environment);
             }
         }
         if name == "UEME_CTLSESSION" {

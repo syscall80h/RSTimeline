@@ -145,7 +145,25 @@ pub fn all(filter: &ParserFilter) -> Vec<Parser> {
 
 /// Names of all parsers and plugins.
 pub fn names() -> Vec<String> {
-    all(&ParserFilter::default()).iter().map(|p| p.name.to_owned()).collect()
+    let mut names = vec!["filestat".to_owned()];
+    for parser in all(&ParserFilter::default()) {
+        names.push(parser.name.to_owned());
+        let plugins: Vec<&str> = match parser.name {
+            "bencode" => bencode::PLUGINS.to_vec(),
+            "czip" => czip::PLUGINS.to_vec(),
+            "esedb" => esedb::plugin_names().collect(),
+            "jsonl" => jsonl::plugin_names().collect(),
+            "olecf" => olecf::PLUGINS.to_vec(),
+            "plist" => plist::plugin_names().collect(),
+            "sqlite" => sqlite::plugin_names().collect(),
+            "text" => text::plugin_names().collect(),
+            "winreg" => winreg::plugin_names(),
+            _ => Vec::new(),
+        };
+        names.extend(plugins.into_iter().map(|plugin| format!("{}/{}", parser.name, plugin)));
+    }
+    names.sort_unstable();
+    names
 }
 
 /// Tests for files whose contents are handled elsewhere or never parsed.

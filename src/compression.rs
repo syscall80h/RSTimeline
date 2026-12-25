@@ -1,11 +1,11 @@
 //! Decompression of files and of data embedded in other formats.
 
 use crate::datetime::Dt;
-use std::io::{self, Read};
+use crate::vfs::Data;
+use std::io::{self, Read, Write};
 
 pub struct Decompressed {
-    pub data: Vec<u8>,
-    pub size: u64,
+    pub data: Data,
     pub modification_time: Option<Dt>,
 }
 
@@ -18,33 +18,78 @@ fn read_all(reader: impl Read) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
+/// Keeps data in memory or, when it is large, in a memory mapped temporary file.
+#[derive(Default)]
+struct Buffer {
+    memory: Vec<u8>,
+    file: Option<io::BufWriter<std::fs::File>>,
+}
+
+impl Write for Buffer {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        const MAXIMUM_MEMORY: usize = 256 << 20;
+        if self.file.is_none() && self.memory.len() + data.len() > MAXIMUM_MEMORY {
+            let mut file = io::BufWriter::with_capacity(1 << 20, tempfile::tempfile()?);
+            file.write_all(&std::mem::take(&mut self.memory))?;
+            self.file = Some(file);
+        }
+        match &mut self.file {
+            Some(file) => file.write_all(data)?,
+            None => self.memory.extend_from_slice(data),
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Buffer {
+    fn finish(self) -> io::Result<Data> {
+        Ok(match self.file {
+            // Other programs cannot change the unnamed temporary file.
+            Some(file) => Data::Mapped(unsafe { memmap2::Mmap::map(&file.into_inner()?)? }),
+            None => Data::Owned(self.memory),
+        })
+    }
+}
+
+/// Reads data of any size.
+pub fn read_data(mut reader: impl Read) -> io::Result<Data> {
+    let mut buffer = Buffer::default();
+    io::copy(&mut reader, &mut buffer)?;
+    buffer.finish()
+}
+
 /// Decompresses a gzip, bzip2 or xz file. Returns the dfVFS type indicator.
 pub fn decompress_stream(data: &[u8]) -> Option<(&'static str, io::Result<Decompressed>)> {
-    let wrap = |r: io::Result<Vec<u8>>| {
-        r.map(|data| Decompressed { size: data.len() as u64, data, modification_time: None })
-    };
+    let wrap = |data: io::Result<Data>| Ok(Decompressed { data: data?, modification_time: None });
     if data.starts_with(b"\x1f\x8b\x08") {
         let seconds = data.get(4..8).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
-        let result = read_all(flate2::read::MultiGzDecoder::new(data)).map(|content| Decompressed {
-            size: content.len() as u64,
-            data: content,
+        let result = read_data(flate2::read::MultiGzDecoder::new(data)).map(|data| Decompressed {
+            data,
             modification_time: seconds.filter(|s| *s != 0).map(Dt::posix),
         });
         Some(("GZIP", result))
     } else if data.starts_with(b"BZh") {
-        Some(("BZIP2", wrap(read_all(bzip2_rs::DecoderReader::new(data)))))
+        Some(("BZIP2", wrap(read_data(bzip2_rs::DecoderReader::new(data)))))
     } else if data.starts_with(b"\xfd7zXZ\x00") {
-        Some(("XZ", wrap(decompress_xz(data))))
+        Some(("XZ", wrap(read_xz(data))))
     } else {
         None
     }
 }
 
-pub fn decompress_xz(data: &[u8]) -> io::Result<Vec<u8>> {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut io::BufReader::new(data), &mut out)
+fn read_xz(data: &[u8]) -> io::Result<Data> {
+    let mut buffer = Buffer::default();
+    lzma_rs::xz_decompress(&mut io::BufReader::new(data), &mut buffer)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{:?}", e)))?;
-    Ok(out)
+    buffer.finish()
+}
+
+pub fn decompress_xz(data: &[u8]) -> io::Result<Vec<u8>> {
+    Ok(read_xz(data)?.to_vec())
 }
 
 pub fn zlib(data: &[u8]) -> io::Result<Vec<u8>> {
@@ -80,7 +125,7 @@ pub fn lzxpress_huffman(data: &[u8], size: usize) -> Option<Vec<u8>> {
         }
         table[filled..].fill(0);
 
-        let mut word = |position: &mut usize| {
+        let word = |position: &mut usize| {
             let value = data.u16(*position).unwrap_or(0) as u32;
             *position += 2;
             value

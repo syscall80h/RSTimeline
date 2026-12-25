@@ -9,7 +9,7 @@ use std::io::Read;
 use std::sync::OnceLock;
 
 const WINEVT_RC_DATABASE: &[u8] = include_bytes!("../data/winevt-rc.db.gz");
-const DEFAULT_PARAMETER_FILES: [&str; 2] =
+pub const DEFAULT_PARAMETER_FILES: [&str; 2] =
     ["%SystemRoot%\\System32\\MsObjs.dll", "%SystemRoot%\\System32\\kernel32.dll"];
 const DEFAULT_LCID: u32 = 1033;
 
@@ -76,10 +76,15 @@ impl ResourceSet {
         self.providers.push(provider);
     }
 
+    /// Lower case path of a message file, without variables.
+    pub fn file_path(&self, path: &str) -> String {
+        let (directory, name) = self.system_path(path);
+        format!("{}\\{}", directory, name)
+    }
+
     pub fn add_file(&mut self, windows_path: &str) -> u32 {
-        let (directory, name) = self.system_path(windows_path);
         let id = self.files.len() as u32;
-        *self.files.entry(format!("{}\\{}", directory, name)).or_insert(id)
+        *self.files.entry(self.file_path(windows_path)).or_insert(id)
     }
 
     pub fn add_string(&mut self, file: u32, message_identifier: u32, text: String) {
@@ -89,10 +94,6 @@ impl ResourceSet {
     pub fn add_template(&mut self, provider: String, event: u32, version: u32, message_identifier: u32) {
         self.templates.entry((provider.clone(), event, Some(version))).or_insert(message_identifier);
         self.templates.entry((provider, event, None)).or_insert(message_identifier);
-    }
-
-    pub fn providers(&self) -> &[Provider] {
-        &self.providers
     }
 
     fn provider(&self, identifier: Option<&str>, source: Option<&str>) -> Option<&Provider> {
@@ -134,9 +135,9 @@ impl ResourceSet {
     }
 }
 
+/// Messages of the database.
 #[derive(Default)]
 pub struct WinevtResources {
-    pub evidence: ResourceSet,
     database: OnceLock<ResourceSet>,
 }
 
@@ -261,17 +262,22 @@ impl WinevtResources {
         self.database.get_or_init(|| load_database().unwrap_or_default())
     }
 
-    fn lookup<'a>(&'a self, f: impl Fn(&'a ResourceSet) -> Option<&'a str>) -> Option<&'a str> {
-        if !self.evidence.strings.is_empty() {
-            if let Some(text) = f(&self.evidence) {
-                return Some(text);
-            }
-        }
-        f(self.database())
+    fn lookup<'a>(
+        &'a self,
+        evidence: Option<&'a ResourceSet>,
+        f: impl Fn(&'a ResourceSet) -> Option<&'a str>,
+    ) -> Option<&'a str> {
+        evidence.filter(|set| !set.strings.is_empty()).and_then(&f).or_else(|| f(self.database()))
     }
 
     /// Replaces `%%n` parameters by their message string.
-    fn expand_parameters(&self, identifier: Option<&str>, source: Option<&str>, value: &str) -> String {
+    fn expand_parameters(
+        &self,
+        evidence: Option<&ResourceSet>,
+        identifier: Option<&str>,
+        source: Option<&str>,
+        value: &str,
+    ) -> String {
         let mut out = String::with_capacity(value.len());
         let mut rest = value;
         while let Some(i) = rest.find("%%") {
@@ -284,7 +290,7 @@ impl WinevtResources {
             }
             let end = i + 2 + digits;
             let id: Option<u32> = rest[i + 2..end].parse().ok();
-            match id.and_then(|id| self.lookup(|set| set.parameter(identifier, source, id))) {
+            match id.and_then(|id| self.lookup(evidence, |set| set.parameter(identifier, source, id))) {
                 Some(text) => out.push_str(text),
                 None => out.push_str(&rest[i..end]),
             }
@@ -294,7 +300,7 @@ impl WinevtResources {
         out
     }
 
-    pub fn format_event_message(&self, event: &EventData) -> Option<String> {
+    pub fn format_event_message(&self, event: &EventData, evidence: Option<&ResourceSet>) -> Option<String> {
         let text = |name| event.get(name).and_then(Value::as_str).filter(|s| !s.is_empty());
         let identifier = text("provider_identifier");
         let source = text("source_name");
@@ -303,12 +309,12 @@ impl WinevtResources {
         }
         let id = event.get("message_identifier")?.as_i64().filter(|v| *v != 0)? as u32;
         let version = event.get("event_version").and_then(Value::as_i64).map(|v| v as u32);
-        let template = self.lookup(|set| set.message(identifier, source, id, version))?;
+        let template = self.lookup(evidence, |set| set.message(identifier, source, id, version))?;
         let strings: Vec<String> = match event.get("strings") {
             Some(Value::List(items)) => items
                 .iter()
                 .map(|v| match v.as_str() {
-                    Some(s) if s.contains("%%") => self.expand_parameters(identifier, source, s),
+                    Some(s) if s.contains("%%") => self.expand_parameters(evidence, identifier, source, s),
                     Some(s) => s.to_owned(),
                     None => String::new(),
                 })

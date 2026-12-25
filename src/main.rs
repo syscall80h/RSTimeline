@@ -1,5 +1,6 @@
 //! Fast DFIR super timeline generator with Plaso compatible output.
 
+mod archive;
 mod binxml;
 mod bytes;
 mod cfb;
@@ -14,8 +15,10 @@ mod output;
 mod parsers;
 mod pe;
 mod plist;
+mod presets;
 mod regf;
 mod sqlite;
+mod system;
 mod text;
 mod value;
 mod vfs;
@@ -23,18 +26,19 @@ mod windows_tables;
 mod winevt_rc;
 
 use anyhow::{bail, Context, Result};
+use archive::ArchiveFileSystem;
 use clap::Parser;
-use engine::{App, Hasher, Options, ParserFilter, SystemInfo};
+use engine::{App, Hasher, Options, ParserFilter};
 use output::{Format, Sink};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
-use vfs::{FileSystem, OsFileSystem};
+use std::sync::{Arc, Mutex};
+use vfs::{DerivedFileSystem, Entry, FileSystem, Kind, OsFileSystem};
 
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-/// Extracts a super timeline from files and directories.
+/// Extracts a super timeline from directories, archives and files.
 #[derive(Parser)]
 #[command(version, about)]
 struct Arguments {
@@ -54,13 +58,17 @@ struct Arguments {
     #[arg(long)]
     overwrite: bool,
 
-    /// Comma separated parsers or parser/plugin names, prefix with "!" to exclude.
+    /// Comma separated presets, parsers or parser/plugin names, prefix with "!" to exclude.
     #[arg(short, long, value_delimiter = ',', allow_hyphen_values = true)]
     parsers: Vec<String>,
 
-    /// Print the names of the available parsers and exit.
+    /// Print the names of the available parsers and presets and exit.
     #[arg(long)]
     list_parsers: bool,
+
+    /// Comma separated types of archives in the source to process: tar, zip, all or none.
+    #[arg(long, value_delimiter = ',', default_value = "none")]
+    archives: Vec<String>,
 
     /// Comma separated hashes to calculate for every file, or "none".
     #[arg(long, value_delimiter = ',', default_value = "sha256")]
@@ -77,6 +85,10 @@ struct Arguments {
     /// Initial year of logs that do not contain one.
     #[arg(long)]
     year: Option<i32>,
+
+    /// Use the name of the system as hostname of events that do not have one.
+    #[arg(long)]
+    output_fallback_hostname: bool,
 
     /// Number of worker threads, 0 for one per CPU.
     #[arg(short, long, default_value_t = 0)]
@@ -114,6 +126,49 @@ fn parse_hashers(names: &[String]) -> Result<Vec<Hasher>> {
     Ok(hashers)
 }
 
+fn archive_types(names: &[String]) -> Result<Vec<String>> {
+    match names {
+        [name] if name == "none" => Ok(Vec::new()),
+        [name] if name == "all" => Ok(vec!["tar".to_owned(), "zip".to_owned()]),
+        _ => match names.iter().find(|name| !["tar", "zip"].contains(&name.as_str())) {
+            Some(name) => bail!("unsupported archive type: {}", name),
+            None => Ok(names.to_vec()),
+        },
+    }
+}
+
+/// Opens the source: a directory, an archive or another file.
+fn open_source(path: &Path) -> Result<Entry> {
+    let file = OsFileSystem::new(path).lookup(&path.to_string_lossy()).context("unable to open source")?;
+    if file.kind == Kind::Directory {
+        return Ok(file);
+    }
+    let data = file.read().context("unable to read source")?;
+    let (container, data) = match compression::decompress_stream(&data) {
+        Some((type_indicator, content)) => {
+            let content = DerivedFileSystem::entry(&file, type_indicator, content.context("unable to decompress source")?);
+            let data = content.read()?;
+            (content, data)
+        }
+        None => (file.clone(), data),
+    };
+    if archive::archive_type(&data).is_none() {
+        return Ok(file);
+    }
+    ArchiveFileSystem::open(&container, Arc::new(data)).context("unable to read archive")
+}
+
+fn parser_filter(names: &[String]) -> ParserFilter {
+    let mut filter = ParserFilter::default();
+    for name in names.iter().map(|name| name.trim().to_lowercase()).filter(|name| name != "all") {
+        match name.strip_prefix('!') {
+            Some(name) => presets::expand(name, &mut filter.exclude),
+            None => presets::expand(&name, &mut filter.include),
+        }
+    }
+    filter
+}
+
 fn output_format(arguments: &Arguments) -> Format {
     arguments.format.unwrap_or_else(|| match arguments.output.extension().and_then(|e| e.to_str()) {
         Some("csv") => Format::Csv,
@@ -124,16 +179,12 @@ fn output_format(arguments: &Arguments) -> Format {
 
 fn main() -> Result<()> {
     let arguments = Arguments::parse();
-    let mut parser_filter = ParserFilter::default();
-    for name in &arguments.parsers {
-        match name.strip_prefix('!') {
-            Some(name) => parser_filter.exclude.push(name.to_owned()),
-            None => parser_filter.include.push(name.to_owned()),
-        }
-    }
     if arguments.list_parsers {
         for name in parsers::names() {
             println!("{}", name);
+        }
+        for preset in presets::presets() {
+            println!("{}: {}", preset.name, preset.parsers.join(", "));
         }
         return Ok(());
     }
@@ -164,26 +215,46 @@ fn main() -> Result<()> {
         ))),
         None => None,
     };
-    let temporary_directory = arguments.temporary_directory.clone().unwrap_or_else(std::env::temp_dir);
+    if let Some(path) = &arguments.temporary_directory {
+        let _ = tempfile::env::override_temp_dir(path);
+    }
+    let root = open_source(&source)?;
+    let systems = system::find_systems(&root);
+    for system in systems.iter().filter(|system| !arguments.quiet && (system.is_image || arguments.timezone.is_none())) {
+        if let Some(time_zone) = system.time_zone {
+            eprintln!("{}: local times are in time zone {}", system.root.path, time_zone);
+        }
+    }
+    let mut names = arguments.parsers.clone();
+    // Like Plaso, only the operating system at the root of a directory or disk image determines the presets.
+    let is_archive = matches!(root.fs.type_indicator(), "TAR" | "ZIP");
+    if let Some(system) = systems.iter().find(|system| names.is_empty() && system.root.path == root.path && !is_archive) {
+        names.extend(system.presets().into_iter().map(str::to_owned));
+        if !names.is_empty() && !arguments.quiet {
+            eprintln!("{} detected, using presets: {} (--parsers all for all parsers)", system.family, names.join(", "));
+        }
+    }
+    let parser_filter = parser_filter(&names);
     let app = App {
         formatters: formatters::Formatters::load().context("invalid formatter definitions")?,
         resources: Default::default(),
-        system: SystemInfo::default(),
+        systems,
         registry: Default::default(),
         sink: Sink::new(
             output_format(&arguments),
             rayon::current_num_threads(),
             arguments.memory << 20,
-            temporary_directory,
+            tempfile::env::temp_dir(),
         ),
         parsers: parsers::all(&parser_filter),
         options: Options {
             hashers: parse_hashers(&arguments.hashers)?,
             hash_size_limit: arguments.hasher_file_size_limit,
-            archives: false,
+            archives: archive_types(&arguments.archives)?,
             time_zone: arguments.timezone,
             preferred_year: arguments.year,
             parser_filter,
+            fallback_hostname: arguments.output_fallback_hostname,
             log,
         },
         files: AtomicU64::new(0),
@@ -191,8 +262,6 @@ fn main() -> Result<()> {
         warnings: AtomicU64::new(0),
     };
 
-    let fs = OsFileSystem::new(&source);
-    let root = fs.lookup(&source.to_string_lossy()).context("unable to open source")?;
     app.process_tree(root);
 
     let extracted = started.elapsed();

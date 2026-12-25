@@ -4,11 +4,12 @@ use crate::datetime::{civil_from_days, Dt};
 use crate::formatters::{DataType, Formatters};
 use crate::output::{EventContext, Moment, Sink, StreamFields};
 use crate::parsers::{self, Parser};
+use crate::archive::ArchiveFileSystem;
+use crate::system::{find_system, System};
 use crate::value::{EventData, Value};
-use crate::vfs::{Data, DerivedFileSystem, Entry, FileSystem, Kind, Times};
+use crate::vfs::{Data, DerivedFileSystem, Entry, Kind};
 use crate::winevt_rc::WinevtResources;
 use chrono::{Offset, TimeZone};
-use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -54,11 +55,14 @@ pub enum Hasher {
 pub struct Options {
     pub hashers: Vec<Hasher>,
     pub hash_size_limit: u64,
-    pub archives: bool,
+    /// Types of the archives in the source of which the files are processed.
+    pub archives: Vec<String>,
     /// Time zone of local times when the evidence does not define one.
     pub time_zone: Option<chrono_tz::Tz>,
     pub preferred_year: Option<i32>,
     pub parser_filter: ParserFilter,
+    /// Use the name of the system when an event has no hostname.
+    pub fallback_hostname: bool,
     pub log: Option<Mutex<std::io::BufWriter<std::fs::File>>>,
 }
 
@@ -85,19 +89,10 @@ impl ParserFilter {
     }
 }
 
-/// Information about the analyzed system, collected before parsing.
-#[derive(Default)]
-pub struct SystemInfo {
-    pub hostname: Option<String>,
-    pub time_zone: Option<chrono_tz::Tz>,
-    /// Security identifier to user name.
-    pub users: FxHashMap<String, String>,
-}
-
 pub struct App {
     pub formatters: Formatters,
     pub resources: WinevtResources,
-    pub system: SystemInfo,
+    pub systems: Vec<System>,
     pub options: Options,
     pub sink: Sink,
     pub registry: std::sync::OnceLock<parsers::winreg::Dispatch>,
@@ -122,6 +117,7 @@ pub struct Ctx<'a> {
     pub app: &'a App,
     pub entry: &'a Entry,
     pub data: &'a [u8],
+    pub system: Option<&'a System>,
     stream: StreamFields,
     pending: Mutex<Vec<(String, EventData)>>,
     date_less: Mutex<Option<DateLess>>,
@@ -203,11 +199,14 @@ fn hash_fields(hashers: &[Hasher], data: &[u8]) -> Vec<(&'static str, Vec<u8>)> 
 impl<'a> Ctx<'a> {
     pub fn new(app: &'a App, entry: &'a Entry, data: &'a [u8], hashes: &[(&'static str, Vec<u8>)]) -> Self {
         let mut json = hashes.to_vec();
-        json.push(("pathspec", path_spec(entry).into_bytes()));
+        if entry.kind == Kind::File {
+            json.push(("pathspec", path_spec(entry).into_bytes()));
+        }
         Ctx {
             app,
             entry,
             data,
+            system: find_system(&app.systems, entry),
             stream: StreamFields { display_name: display_name(entry), json },
             pending: Mutex::default(),
             date_less: Mutex::default(),
@@ -296,12 +295,13 @@ impl<'a> Ctx<'a> {
 
     fn write(&self, parser: &str, event: &EventData, definition: &DataType, moments: &[Moment]) {
         let mut message = String::with_capacity(256);
-        definition.message(event, &self.app.resources, &mut message);
+        definition.message(event, &self.app.resources, self.system.map(|system| &system.resources), &mut message);
         let text = |name| event.get(name).and_then(Value::as_str).filter(|s| !s.is_empty());
         let username = text("username")
             .filter(|s| *s != "-")
-            .or_else(|| text("user_sid").and_then(|sid| self.app.system.users.get(sid)).map(String::as_str));
-        let hostname = text("hostname").or(self.app.system.hostname.as_deref());
+            .or_else(|| text("user_sid").and_then(|sid| self.system?.users.get(sid)).map(String::as_str));
+        let system = self.system.filter(|_| self.app.options.fallback_hostname);
+        let hostname = text("hostname").or(system.and_then(|system| system.hostname.as_deref()));
         let context = EventContext {
             event,
             data_type: Some(definition),
@@ -328,7 +328,11 @@ impl<'a> Ctx<'a> {
         if date_time.is_local {
             date_time.is_local = false;
             let hint = date_time.tz_hint.as_ref().and_then(|h| h.parse::<chrono_tz::Tz>().ok());
-            let zone = hint.or(self.app.system.time_zone).or(self.app.options.time_zone);
+            let system_zone = self.system.and_then(|system| system.time_zone);
+            // The user can override the time zone, except that of a disk image like Plaso.
+            let is_image = self.system.is_some_and(|system| system.is_image);
+            let (first, second) = (system_zone, self.app.options.time_zone);
+            let zone = hint.or(if is_image { first.or(second) } else { second.or(first) });
             if let Some(zone) = zone.filter(|z| *z != chrono_tz::UTC) {
                 let offset = standard_offset(zone, timestamp.div_euclid(1_000_000));
                 timestamp -= offset as i64 * 1_000_000;
@@ -386,10 +390,10 @@ impl App {
                 Err(e) => self.warn(&display_name(&entry), "", format!("unable to read directory: {}", e)),
             }
         }
-        if depth == 0 && entry.kind == Kind::Directory {
-            return;
+        // The root directory of a file system in another file has no metadata of its own.
+        if depth > 0 || entry.fs.type_indicator() == "OS" {
+            self.process_guarded(&entry);
         }
-        self.process_guarded(&entry);
     }
 
     /// Keeps a defect in a single parser from aborting the whole run.
@@ -422,7 +426,8 @@ impl App {
         // Hashing is independent of parsing and dominates for large files.
         let hashes = hash_fields(hashers, &data);
         let ctx = Ctx::new(self, entry, &data, &hashes);
-        if entry.stream.is_none() && self.enabled("filestat") {
+        let has_metadata = entry.stream.is_none() && !matches!(entry.fs.type_indicator(), "BZIP2" | "XZ");
+        if has_metadata && self.enabled("filestat") {
             parsers::filestat::parse(&ctx);
         }
         if data.is_empty() || parsers::skip_content(entry) {
@@ -431,8 +436,20 @@ impl App {
         if self.process_compressed(entry, &data) {
             return;
         }
-        self.parse_content(&ctx);
-        ctx.flush_pending();
+        let archive_type = crate::archive::archive_type(&data);
+        let is_enabled = |name: &&str| self.options.archives.iter().any(|item| item.eq_ignore_ascii_case(name));
+        let is_archive = archive_type.filter(is_enabled).is_some();
+        if archive_type != Some("TAR") || !is_archive {
+            self.parse_content(&ctx);
+            ctx.flush_pending();
+        }
+        drop(ctx);
+        if is_archive {
+            match ArchiveFileSystem::open(entry, Arc::new(data)) {
+                Ok(root) => self.process_tree(root),
+                Err(e) => self.warn(&display_name(entry), "", format!("unable to read archive: {}", e)),
+            }
+        }
     }
 
     fn parse_content(&self, ctx: &Ctx) {
@@ -471,26 +488,7 @@ impl App {
         let Some((type_indicator, result)) = crate::compression::decompress_stream(data) else { return false };
         match result {
             Ok(content) => {
-                let fs: Arc<dyn FileSystem> = Arc::new(DerivedFileSystem {
-                    type_indicator,
-                    parent: path_spec(entry),
-                    container: entry.clone(),
-                    data: Arc::new(content.data),
-                });
-                let derived = Entry {
-                    fs,
-                    path: entry.path.clone(),
-                    kind: Kind::File,
-                    size: content.size,
-                    inode: None,
-                    mode: None,
-                    owner: None,
-                    group: None,
-                    links: None,
-                    times: Times { modification: content.modification_time, ..Default::default() },
-                    stream: None,
-                };
-                self.process(&derived);
+                self.process(&DerivedFileSystem::entry(entry, type_indicator, content));
             }
             Err(e) => self.warn(&display_name(entry), "", format!("unable to decompress: {}", e)),
         }

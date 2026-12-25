@@ -37,9 +37,10 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml_ng = "0.10"
 sha1 = "0.10"
 sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "2", default-features = false, features = ["deflate", "deflate64"] }
 
 [profile.release]
 opt-level = 3

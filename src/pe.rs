@@ -178,6 +178,12 @@ impl<'a> PeFile<'a> {
         symbols
     }
 
+    /// Returns the data of a resource that is not a directory.
+    pub fn resource_data(&self, resource: &Resource) -> Option<&'a [u8]> {
+        let entry = self.directory(DIRECTORY_RESOURCE)?.tail(resource.offset);
+        self.at_address(entry.u32(0).ok()? as usize).at(0, entry.u32(4).ok()? as usize).ok()
+    }
+
     /// Returns the resources of a directory, or those of the root directory.
     pub fn resources(&self, parent: Option<&Resource>) -> Vec<Resource> {
         let Some(data) = self.directory(DIRECTORY_RESOURCE) else { return Vec::new() };

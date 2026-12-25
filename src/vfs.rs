@@ -1,9 +1,11 @@
 //! Access to files, independent of where they are stored.
 
+use crate::compression::Decompressed;
 use crate::datetime::Dt;
+use crate::engine::path_spec;
 use std::io;
 use std::ops::Deref;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 /// The contents of a file.
@@ -11,8 +13,8 @@ pub enum Data {
     Mapped(memmap2::Mmap),
     Owned(Vec<u8>),
     Shared(Arc<Vec<u8>>),
-    /// Part of a memory mapped image.
-    Slice(Arc<memmap2::Mmap>, usize, usize),
+    /// Offset and size of a part of other data.
+    Slice(Arc<Data>, usize, usize),
 }
 
 impl Deref for Data {
@@ -22,7 +24,7 @@ impl Deref for Data {
             Data::Mapped(m) => m,
             Data::Owned(v) => v,
             Data::Shared(v) => v,
-            Data::Slice(m, offset, length) => &m[*offset..*offset + *length],
+            Data::Slice(data, offset, size) => &data[*offset..*offset + *size],
         }
     }
 }
@@ -67,7 +69,7 @@ pub struct Entry {
     /// Full path within the file system.
     pub path: String,
     pub kind: Kind,
-    pub size: u64,
+    pub size: Option<u64>,
     pub inode: Option<u64>,
     pub mode: Option<u32>,
     pub owner: Option<u32>,
@@ -80,7 +82,7 @@ pub struct Entry {
 
 impl Entry {
     pub fn name(&self) -> &str {
-        self.path.rsplit(self.fs.separator()).next().unwrap_or("")
+        self.path.trim_end_matches(self.fs.separator()).rsplit(self.fs.separator()).next().unwrap_or("")
     }
 
     pub fn parent(&self) -> &str {
@@ -130,8 +132,8 @@ pub trait FileSystem: Send + Sync {
     fn list(self: Arc<Self>, directory: &str) -> io::Result<Vec<Entry>>;
     fn lookup(self: Arc<Self>, path: &str) -> Option<Entry>;
     fn read(&self, entry: &Entry) -> io::Result<Data>;
-    /// Path of the entry on the system running the tool, when it has one.
-    fn native_path(&self, _entry: &Entry) -> Option<PathBuf> {
+    /// Target of a symbolic link.
+    fn link(&self, _entry: &Entry) -> Option<String> {
         None
     }
 }
@@ -159,7 +161,7 @@ impl OsFileSystem {
             } else {
                 Kind::File
             },
-            size: metadata.len(),
+            size: Some(metadata.len()),
             inode: None,
             mode: None,
             owner: None,
@@ -227,19 +229,20 @@ impl FileSystem for OsFileSystem {
     }
     fn read(&self, entry: &Entry) -> io::Result<Data> {
         let file = std::fs::File::open(&entry.path)?;
-        if entry.size == 0 {
+        let size = entry.size.unwrap_or(0);
+        if size == 0 {
             return Ok(Data::Owned(Vec::new()));
         }
-        if entry.size < 64 * 1024 {
-            let mut data = Vec::with_capacity(entry.size as usize);
+        if size < 64 * 1024 {
+            let mut data = Vec::with_capacity(size as usize);
             io::Read::read_to_end(&mut &file, &mut data)?;
             return Ok(Data::Owned(data));
         }
         // The evidence is assumed not to be truncated while it is processed.
         Ok(Data::Mapped(unsafe { memmap2::Mmap::map(&file)? }))
     }
-    fn native_path(&self, entry: &Entry) -> Option<PathBuf> {
-        Some(PathBuf::from(&entry.path))
+    fn link(&self, entry: &Entry) -> Option<String> {
+        Some(std::fs::read_link(&entry.path).ok()?.to_string_lossy().into_owned())
     }
 }
 
@@ -249,7 +252,32 @@ pub struct DerivedFileSystem {
     /// Serialized path specification of the compressed file.
     pub parent: String,
     pub container: Entry,
-    pub data: Arc<Vec<u8>>,
+    pub data: Arc<Data>,
+}
+
+impl DerivedFileSystem {
+    /// Returns the contents of a compressed file.
+    pub fn entry(container: &Entry, type_indicator: &'static str, content: Decompressed) -> Entry {
+        let size = Some(content.data.len() as u64);
+        Entry {
+            fs: Arc::new(DerivedFileSystem {
+                type_indicator,
+                parent: path_spec(container),
+                container: container.clone(),
+                data: Arc::new(content.data),
+            }),
+            path: container.path.clone(),
+            kind: Kind::File,
+            size,
+            inode: None,
+            mode: None,
+            owner: None,
+            group: None,
+            links: None,
+            times: Times { modification: content.modification_time, ..Default::default() },
+            stream: None,
+        }
+    }
 }
 
 impl FileSystem for DerivedFileSystem {
@@ -269,6 +297,6 @@ impl FileSystem for DerivedFileSystem {
         None
     }
     fn read(&self, _entry: &Entry) -> io::Result<Data> {
-        Ok(Data::Shared(self.data.clone()))
+        Ok(Data::Slice(self.data.clone(), 0, self.data.len()))
     }
 }

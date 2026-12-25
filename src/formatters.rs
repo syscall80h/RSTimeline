@@ -4,7 +4,7 @@
 //! the binary and compiled once at start up.
 
 use crate::value::{EventData, Value};
-use crate::winevt_rc::WinevtResources;
+use crate::winevt_rc::{ResourceSet, WinevtResources};
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use std::fmt::Write;
@@ -307,13 +307,13 @@ fn write_field(value: &Value, spec: Spec, out: &mut String) {
 
 impl DataType {
     /// Formats the message of an event into `out`.
-    pub fn message(&self, event: &EventData, resources: &WinevtResources, out: &mut String) {
+    pub fn message(&self, event: &EventData, resources: &WinevtResources, evidence: Option<&ResourceSet>, out: &mut String) {
         if !self.has_formatter {
             return default_message(event, out);
         }
         let mut values = Overlay { event, values: Vec::new() };
         for helper in &self.helpers {
-            apply_helper(helper, &mut values, resources);
+            apply_helper(helper, &mut values, resources, evidence);
         }
         let mut first = true;
         for piece in &self.pieces {
@@ -382,7 +382,7 @@ pub fn default_message(event: &EventData, out: &mut String) {
     list_attributes(&event, out);
 }
 
-fn apply_helper<'a>(helper: &'a Helper, values: &mut Overlay<'a>, resources: &WinevtResources) {
+fn apply_helper<'a>(helper: &'a Helper, values: &mut Overlay<'a>, resources: &WinevtResources, evidence: Option<&ResourceSet>) {
     match helper {
         Helper::Boolean(h) => {
             let input = values.get(&h.input_attribute).is_some_and(Value::truthy);
@@ -408,7 +408,7 @@ fn apply_helper<'a>(helper: &'a Helper, values: &mut Overlay<'a>, resources: &Wi
             let names: Vec<&str> = flags.iter().filter(|f| f.0 & value != 0).map(|f| f.1.as_str()).collect();
             values.set(output, names.join(", "));
         }
-        Helper::Custom(identifier) => apply_custom_helper(identifier, values, resources),
+        Helper::Custom(identifier) => apply_custom_helper(identifier, values, resources, evidence),
     }
 }
 
@@ -428,7 +428,7 @@ fn join_list(values: &mut Overlay, name: &'static str, separator: &str) {
     }
 }
 
-fn apply_custom_helper(identifier: &str, values: &mut Overlay, resources: &WinevtResources) {
+fn apply_custom_helper(identifier: &str, values: &mut Overlay, resources: &WinevtResources, evidence: Option<&ResourceSet>) {
     match identifier {
         "chrome_history_typed_count" => {
             if let Some(count) = values.get("typed_count").and_then(Value::as_i64) {
@@ -497,7 +497,7 @@ fn apply_custom_helper(identifier: &str, values: &mut Overlay, resources: &Winev
             values.set("file_entry_name", name);
         }
         "windows_eventlog_message" => {
-            let message = resources.format_event_message(values.event);
+            let message = resources.format_event_message(values.event, evidence);
             values.set("message_string", message);
         }
         "windows_prefetch_path_hints" => join_list(values, "path_hints", "; "),
