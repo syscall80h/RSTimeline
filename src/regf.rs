@@ -273,6 +273,9 @@ impl RegValue<'_> {
         Ok(match self.kind {
             1 | 2 | 6 if data.is_empty() => Object::None,
             1 | 2 | 6 => {
+                if data.len() > 1 && data.len() % 2 != 0 && utf16_len(data) == data.len() - 1 {
+                    return Err(format!("invalid string size of value: {}", self.name));
+                }
                 let data = data.strip_prefix(&[0xff, 0xfe]).unwrap_or(data);
                 Object::Text(utf16(&data[..utf16_len(data)]))
             }

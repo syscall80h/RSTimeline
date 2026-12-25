@@ -1,11 +1,13 @@
 //! Fast DFIR super timeline generator with Plaso compatible output.
 
+mod binxml;
 mod bytes;
 mod compression;
 mod datetime;
 mod engine;
 mod formatters;
 mod msie_zones;
+mod ntfs;
 mod output;
 mod parsers;
 mod regf;

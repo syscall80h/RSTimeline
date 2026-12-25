@@ -50,3 +50,88 @@ pub fn decompress_xz(data: &[u8]) -> io::Result<Vec<u8>> {
 pub fn zlib(data: &[u8]) -> io::Result<Vec<u8>> {
     read_all(flate2::read::ZlibDecoder::new(data))
 }
+
+/// Decompresses LZXPRESS with Huffman encoding ([MS-XCA] 2.1).
+pub fn lzxpress_huffman(data: &[u8], size: usize) -> Option<Vec<u8>> {
+    use crate::bytes::Bytes;
+    const BLOCK_SIZE: usize = 65536;
+    const MAXIMUM_BITS: usize = 15;
+
+    let mut out: Vec<u8> = Vec::with_capacity(size.min(MAXIMUM_SIZE as usize));
+    let mut table = vec![0u16; 1 << MAXIMUM_BITS];
+    let mut position = 0;
+    while out.len() < size {
+        // Table of the symbols by prefix code; entries hold the symbol and its number of bits.
+        let lengths = data.at(position, 256).ok()?;
+        position += 256;
+        let length = |symbol: usize| (lengths[symbol / 2] >> (symbol % 2 * 4) & 15) as usize;
+        let mut filled = 0;
+        for bits in 1..=MAXIMUM_BITS {
+            for symbol in (0..512).filter(|s| length(*s) == bits) {
+                let end = filled + (1 << (MAXIMUM_BITS - bits));
+                table.get_mut(filled..end)?.fill((symbol << 4 | bits) as u16);
+                filled = end;
+            }
+        }
+        table[filled..].fill(0);
+
+        let mut word = |position: &mut usize| {
+            let value = data.u16(*position).unwrap_or(0) as u32;
+            *position += 2;
+            value
+        };
+        let mut bits = word(&mut position) << 16 | word(&mut position);
+        let mut extra: i32 = 16;
+        let block_end = (out.len() + BLOCK_SIZE).min(size);
+        while out.len() < block_end {
+            let entry = table[(bits >> (32 - MAXIMUM_BITS)) as usize];
+            let used = (entry & 15) as i32;
+            if used == 0 || position > data.len() + 4 {
+                return None;
+            }
+            let symbol = (entry >> 4) as usize;
+            bits <<= used;
+            extra -= used;
+            if extra < 0 {
+                bits |= word(&mut position) << -extra;
+                extra += 16;
+            }
+            if symbol < 256 {
+                out.push(symbol as u8);
+                continue;
+            }
+            let mut count = symbol & 15;
+            let offset_bits = (symbol >> 4 & 15) as i32;
+            if count == 15 {
+                count = data.byte(position).ok()? as usize;
+                position += 1;
+                if count == 255 {
+                    count = data.u16(position).ok()? as usize;
+                    position += 2;
+                    if count == 0 {
+                        count = data.u32(position).ok()? as usize;
+                        position += 4;
+                    }
+                } else {
+                    count += 15;
+                }
+            }
+            count += 3;
+            let low = if offset_bits == 0 { 0 } else { bits >> (32 - offset_bits) } as usize;
+            let distance = (1 << offset_bits) + low;
+            bits = bits.checked_shl(offset_bits as u32).unwrap_or(0);
+            extra -= offset_bits;
+            if extra < 0 {
+                bits |= word(&mut position) << -extra;
+                extra += 16;
+            }
+            if distance > out.len() {
+                return None;
+            }
+            for _ in 0..count.min(size - out.len()) {
+                out.push(out[out.len() - distance]);
+            }
+        }
+    }
+    Some(out)
+}

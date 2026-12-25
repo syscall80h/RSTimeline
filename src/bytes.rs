@@ -125,3 +125,15 @@ pub fn hex(data: &[u8]) -> String {
     }
     out
 }
+
+/// Formats a Windows NT security identifier.
+pub fn sid(d: &[u8]) -> Option<String> {
+    let count = *d.get(1)? as usize;
+    let authority = d.get(2..8)?.iter().fold(0u64, |a, b| a << 8 | *b as u64);
+    let mut out = format!("S-{}-{}", d[0], authority);
+    for sub in d.get(8..8 + count * 4)?.chunks_exact(4) {
+        out.push('-');
+        out.push_str(&u32::from_le_bytes(sub.try_into().unwrap()).to_string());
+    }
+    Some(out)
+}
