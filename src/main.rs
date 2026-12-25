@@ -9,6 +9,7 @@ mod datetime;
 mod engine;
 mod ese;
 mod ext;
+mod fat;
 mod formatters;
 mod image;
 mod msie_zones;

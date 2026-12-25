@@ -17,7 +17,6 @@ pub enum Kind {
     Java,
     WebKit,
     Hfs,
-    Apfs,
     Uuid,
     FatTimestamp,
     Cocoa,
@@ -46,7 +45,6 @@ impl Kind {
             Kind::Java => k("JavaTime", 1000, 0, I64MIN, I64MAX),
             Kind::WebKit => k("WebKitTime", 1_000_000, 11_644_473_600, I64MIN, I64MAX),
             Kind::Hfs => k("HFSTime", 1, 2_082_844_800, 0, u32::MAX as i128),
-            Kind::Apfs => k("APFSTime", 1_000_000_000, 0, I64MIN, I64MAX),
             Kind::Uuid => k("UUIDTime", 10_000_000, 12_219_292_800, 0, (1i128 << 60) - 1),
             Kind::FatTimestamp => k("FATTimestamp", 100, -315_532_800, 0, i128::MAX),
             Kind::Cocoa => k("CocoaTime", 1, -978_307_200, i128::MIN, i128::MAX),
@@ -189,6 +187,10 @@ impl Dt {
     }
     pub fn posix_ns(v: impl Into<i128>) -> Dt {
         Dt::int(Kind::PosixNano, v)
+    }
+    /// Number of 10 milliseconds since 1980.
+    pub fn fat_timestamp(v: i64) -> Dt {
+        Dt::int(Kind::FatTimestamp, v)
     }
     pub fn java(v: impl Into<i128>) -> Dt {
         Dt::int(Kind::Java, v)

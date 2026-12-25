@@ -155,6 +155,9 @@ pub fn path_spec(entry: &Entry) -> String {
     if let Some(stream) = &entry.stream {
         fields.push(("data_stream", json_string(stream)));
     }
+    if let Some(identifier) = entry.inode.filter(|_| indicator == "FAT") {
+        fields.push(("identifier", identifier.to_string()));
+    }
     if let Some(inode) = entry.inode.filter(|_| indicator == "EXT") {
         fields.push(("inode", inode.to_string()));
     }

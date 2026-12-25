@@ -1,0 +1,110 @@
+# RSTimeline
+
+Fast super timeline generator for digital forensics and incident response (DFIR).
+
+RSTimeline reads the same evidence as [Plaso](https://github.com/log2timeline/plaso) (`log2timeline` and `psort`),
+produces the same events with the same field names, messages and parser names, and does so in a single step with one
+self-contained executable.
+
+## Build
+
+A recent stable [Rust](https://www.rust-lang.org/tools/install) toolchain and a C compiler (for the bundled SQLite) are
+needed. The result has no other dependencies.
+
+```
+cargo build --release
+```
+
+The executable is `target/release/rstimeline`.
+
+## Usage
+
+```
+# A directory: a mounted disk or a collection made by KAPE, Velociraptor, UAC, ...
+rstimeline /evidence/collection --output timeline.jsonl
+
+# An archive: zip or tar, also when compressed with gzip, bzip2 or xz
+rstimeline collection.zip --output timeline.csv
+
+# A disk image with all its partitions and volume shadow copies
+rstimeline disk.E01 --vss-stores all --output timeline.jsonl
+```
+
+The format follows from the extension of the output file or from `--format`:
+
+| Format  | Contents                                                                                     |
+|---------|----------------------------------------------------------------------------------------------|
+| `jsonl` | one event per line, like `psort -o json_line` with an additional `datetime` field (default)   |
+| `csv`   | the default fields of `psort -o dynamic`                                                     |
+| `json`  | one object with all events, like `psort -o json` with an additional `datetime` field          |
+
+Events are sorted by time and duplicates are removed. Useful options, see `--help` for all of them:
+
+| Option                          | Purpose                                                                    |
+|---------------------------------|----------------------------------------------------------------------------|
+| `--parsers win7,!filestat`      | presets, parsers or `parser/plugin` names, `!` excludes; `all` for everything |
+| `--list-parsers`                | print the names of the parsers, plugins and presets                         |
+| `--archives tar,zip`            | also process the files in archives within the source                       |
+| `--timezone Europe/Paris`       | time zone of local times                                                   |
+| `--year 2024`                   | initial year of logs without one                                           |
+| `--partitions`, `--volumes`     | select partitions and logical volumes, such as `1,3..5`                     |
+| `--vss-stores all`, `--vss-only`| process volume shadow copies, which are only reported by default            |
+| `--hashers md5,sha256`          | hashes of the files, `sha256` by default, `none` is faster                  |
+| `--output-fallback-hostname`    | add the name of the system to events without a hostname                    |
+| `--logfile warnings.log`        | write files and records that could not be parsed                            |
+
+Like Plaso, the presets of the operating system are used when one is found at the root of a directory or disk image.
+These do not include every parser, for example not `mft` on Windows. Use `--parsers all` for everything.
+
+### Timesketch
+
+Upload the `jsonl` or `csv` file in the web interface, or use the importer:
+
+```
+timesketch_importer --sketch_id 1 --timeline_name host1 timeline.jsonl
+```
+
+## Supported sources
+
+- **Parsers**: the 247 parsers and plugins of Plaso that `--list-parsers` prints, with the same names.
+- **Images**: raw (also split as `.001`), EWF (`.E01`, also split), QCOW2, VHD, VHDX and VMDK.
+- **Volumes**: MBR and GPT partitions, linear LVM volumes and NTFS volume shadow copies.
+- **File systems**: NTFS (compressed and sparse files, alternate data streams, Windows Overlay Filter),
+  ext2, ext3, ext4, FAT12, FAT16, FAT32 and exFAT.
+
+Not supported, although Plaso does: APFS, HFS+, XFS and ISO 9660 file systems, encrypted volumes (BitLocker, LUKS,
+FileVault), EWF version 2 (`.Ex01`), differential images, the `.plaso` storage format and the analysis plugins and
+event filters of `psort`. Mount such a volume and process it as a directory.
+
+## Differences with Plaso
+
+The output was compared event by event with that of Plaso on all of its test files. What differs, on purpose:
+
+**Time zones.** The time zone that is found in a directory or archive is applied to local times, Plaso only does so for
+disk images. The time zone is printed, and `--timezone` overrides it. Dates of files on FAT and exFAT file systems are
+correct, those of Plaso are 31 days late.
+
+**Windows event messages.** Message strings are read from the DLL files in the evidence when these are present, then from
+the database that is part of Plaso. Plaso loses messages when the registry defines a provider without its DLL file.
+
+**Data that Plaso does not read** and hence gives additional events or values:
+- Firefox downloads after a row with invalid JSON, long response headers in WebCache, UAL system identities of every database
+- `winfirewall` logs, which no longer work in Plaso, `xchatlog` lines after a header that is not in English
+- systemd journals after a compact one, BSM records with socket addresses or groups, a certificate date in a KeyChain
+- syslog process identifiers of more than 5 digits, control characters in log lines, IIS logs that repeat their header
+- extended attribute names of ext files that Plaso forgets, change journals (`$J`) in a collection of files
+- UTF-16 names of `winpca` files, empty columns of `mcafee_protection`
+
+**Other values.** Offsets in `bodyfile` and `android_logcat` are those of the line. Firefox cookies that match both versions
+are always reported as `firefox_10_cookies` and the keys of an AMCache by `amcache`, Plaso picks one at random. The width
+and precision of numbers in macOS unified logs are not swapped.
+
+## Development
+
+```
+cargo test
+```
+
+The formatters, timeliner definitions, presets and event message database in `data` come from Plaso. RSTimeline is not
+affiliated with the Plaso project. It is licensed under the Apache License 2.0, see [LICENSE](LICENSE) and
+[NOTICE](NOTICE).

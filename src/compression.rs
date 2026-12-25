@@ -314,3 +314,17 @@ pub fn lzxpress(data: &[u8], size: usize) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decompresses_lznt1() {
+        // The example of [MS-XCA] 3.3.
+        let data = b"\x38\xb0\x88\x46\x23\x20\x00\x20\x47\x20\x41\x00\x10\xa2\x47\x01\xa0\x45\x20\x44\x00\x08\x45\x01\x50\x79\x00\xc0\x45\x20\x05\x24\x13\x88\x05\xb4\x02\x4a\x44\xef\x03\x58\x02\x8c\x09\x16\x01\x48\x45\x00\xbe\x00\x9e\x00\x04\x01\x18\x90\x00";
+        let mut out = [0; 142];
+        assert_eq!(lznt1(data, &mut out).unwrap(), 142);
+        assert!(out.starts_with(b"F# F# G A A G F# E D D E F# F# E E F# F# G A A"));
+    }
+}

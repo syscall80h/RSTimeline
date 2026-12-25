@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::bytes::{guid, Bytes, Truncated};
+use crate::compression::build_data;
 use crate::vfs::{Data, FileSystem, OsFileSystem};
 use crate::vshadow::Snapshot;
 
@@ -498,6 +499,22 @@ impl Volume {
             return None;
         }
         self.image.slice(extent.image_offset + extent_offset, size)
+    }
+
+    /// Reads data that is stored in parts: the offset in the data, size and location of each.
+    pub fn read_parts(&self, parts: &[(u64, u64, u64)], size: u64) -> io::Result<Data> {
+        if let [(0, part_size, location)] = parts {
+            if let Some(data) = Some(size).filter(|size| part_size >= size).and_then(|size| self.slice(*location, size as usize)) {
+                return Ok(data);
+            }
+        }
+        build_data(size, |data| {
+            for (offset, part_size, location) in parts {
+                let end = offset.saturating_add(*part_size).min(size) as usize;
+                self.read_at(*location, &mut data[(*offset).min(size) as usize..end])?;
+            }
+            Ok(())
+        })
     }
 
     fn extent(&self, offset: u64) -> Option<&Extent> {

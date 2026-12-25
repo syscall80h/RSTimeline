@@ -38,7 +38,14 @@ pub trait Bytes {
     fn at(&self, offset: usize, size: usize) -> R<&[u8]>;
     /// Returns everything from `offset`, nothing when it is out of bounds.
     fn tail(&self, offset: usize) -> &[u8];
-    integers!(u16 u16be u16, u32 u32be u32, u64 u64be u64, i16 i16be i16, i32 i32be i32, i64 i64be i64, f32 f32be f32, f64 f64be f64);
+    integers!(u16 u16be u16, u32 u32be u32, u64 u64be u64, i16 i16be i16, i32 i32be i32, i64 i64be i64);
+
+    fn f32(&self, offset: usize) -> R<f32> {
+        self.array(offset).map(f32::from_le_bytes)
+    }
+    fn f64(&self, offset: usize) -> R<f64> {
+        self.array(offset).map(f64::from_le_bytes)
+    }
 
     fn byte(&self, offset: usize) -> R<u8> {
         self.array::<1>(offset).map(|a| a[0])

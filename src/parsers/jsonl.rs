@@ -244,7 +244,7 @@ fn set_time(event: &mut EventData, attribute: &'static str, json: &Json, name: &
 
 /// Name of the directory of the file, which is the identifier of a container or layer.
 fn directory_name(ctx: &Ctx) -> Option<String> {
-    ctx.entry.path.rsplit('/').nth(1).map(str::to_owned)
+    ctx.entry.path.rsplit(ctx.entry.fs.separator()).nth(1).map(str::to_owned)
 }
 
 pub fn parse(ctx: &Ctx) -> Result<()> {

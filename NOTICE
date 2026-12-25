@@ -1,0 +1,12 @@
+RSTimeline
+Licensed under the Apache License, Version 2.0, see LICENSE.
+
+This product contains and is derived from data and definitions of Plaso
+(https://github.com/log2timeline/plaso):
+
+  data/formatters, data/timeliner.yaml, data/presets.yaml, data/winevt-rc.db.gz
+  and the test files in tests/data
+
+Copyright (C) 2012, Log2Timeline maintainers
+<log2timeline-maintainers@googlegroups.com>
+Licensed under the Apache License, Version 2.0.

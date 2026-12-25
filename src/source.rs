@@ -9,6 +9,7 @@ use crate::archive::{archive_type, ArchiveFileSystem};
 use crate::compression::decompress_stream;
 use crate::engine::path_spec;
 use crate::ext::ExtFileSystem;
+use crate::fat::FatFileSystem;
 use crate::image::{Image, Volume};
 use crate::ntfs_volume::NtfsFileSystem;
 use crate::vfs::{DerivedFileSystem, Entry, FileSystem, Kind, OsFileSystem};
@@ -120,6 +121,10 @@ fn open_volume(volume: Volume, selections: &Selections, depth: usize, roots: &mu
         roots.push(ExtFileSystem::open(volume).context("unable to read EXT file system")?);
         return Ok(());
     }
+    if FatFileSystem::is_supported(&start) {
+        roots.push(FatFileSystem::open(volume).context("unable to read FAT file system")?);
+        return Ok(());
+    }
     if let Some(name) = unsupported_file_system(&start) {
         eprintln!("{}: {} is not supported, skipped", if volume.name.is_empty() { "image" } else { &volume.name }, name);
         return Ok(());
@@ -170,9 +175,8 @@ fn open_ntfs(volume: Volume, selections: &Selections, roots: &mut Vec<Entry>) ->
 }
 
 fn unsupported_file_system(start: &[u8]) -> Option<&'static str> {
-    const SIGNATURES: [(usize, &[u8], &str); 8] = [
+    const SIGNATURES: [(usize, &[u8], &str); 7] = [
         (3, b"-FVE-FS-", "BitLocker"),
-        (3, b"EXFAT   ", "exFAT"),
         (3, b"ReFS\0", "ReFS"),
         (0, b"LUKS\xba\xbe", "LUKS"),
         (0, b"XFSB", "XFS"),
@@ -180,9 +184,26 @@ fn unsupported_file_system(start: &[u8]) -> Option<&'static str> {
         (1024, b"H+", "HFS+"),
         (1024, b"HX", "HFSX"),
     ];
-    let is_fat = [54, 82].iter().any(|offset| start.get(*offset..).is_some_and(|data| data.starts_with(b"FAT")));
     let signature = SIGNATURES.iter().find(|(offset, signature, _)| {
         start.get(*offset..).is_some_and(|data| data.starts_with(signature))
     });
-    signature.map(|(_, _, name)| *name).or(is_fat.then_some("FAT"))
+    signature.map(|(_, _, name)| *name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_selections() {
+        let numbers = |text| match Selection::parse(text) {
+            Ok(Selection::Numbers(numbers)) => numbers,
+            _ => panic!("unexpected selection: {}", text),
+        };
+        assert_eq!(numbers("1,3..5"), [1, 3, 4, 5]);
+        assert_eq!(numbers("p1, p2"), [1, 2]);
+        assert!(numbers("none").is_empty());
+        assert!(matches!(Selection::parse("all"), Ok(Selection::All)));
+        assert!(Selection::parse("x").is_err());
+    }
 }

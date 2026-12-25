@@ -4,7 +4,6 @@ use std::io;
 use std::sync::Arc;
 
 use crate::bytes::{until_nul, Bytes};
-use crate::compression::build_data;
 use crate::datetime::Dt;
 use crate::image::Volume;
 use crate::vfs::{Data, Entry, FileSystem, Kind, Times};
@@ -151,21 +150,12 @@ impl ExtFileSystem {
         } else {
             self.read_block_map(inode.at(40, 60)?, size.div_ceil(self.block_size), &mut extents)?;
         }
-        if let [(0, count, location)] = extents.as_slice() {
-            if count * self.block_size >= size {
-                if let Some(data) = self.volume.slice(location * self.block_size, size as usize) {
-                    return Ok(data);
-                }
+        for part in &mut extents {
+            for value in [&mut part.0, &mut part.1, &mut part.2] {
+                *value = value.saturating_mul(self.block_size);
             }
         }
-        build_data(size, |data| {
-            for (first, count, location) in &extents {
-                let start = first.saturating_mul(self.block_size).min(size) as usize;
-                let end = (first + count).saturating_mul(self.block_size).min(size) as usize;
-                self.volume.read_at(location * self.block_size, &mut data[start..end])?;
-            }
-            Ok(())
-        })
+        self.volume.read_parts(&extents, size)
     }
 
     fn read_extents(&self, node: &[u8], level: usize, extents: &mut Vec<Extent>) -> io::Result<()> {
