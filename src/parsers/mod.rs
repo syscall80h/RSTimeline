@@ -37,6 +37,7 @@ pub mod sqlite;
 pub mod sqlite_hooks;
 pub mod systemd_journal;
 pub mod text;
+pub mod unified_logging;
 pub mod unix;
 pub mod utmp;
 pub mod wincc;
@@ -129,6 +130,11 @@ pub fn all(filter: &ParserFilter) -> Vec<Parser> {
         tried("recycle_bin", windows_metadata::parse_recycle_bin),
         tried("recycle_bin_info2", windows_metadata::parse_recycle_bin_info2),
         tried("rplog", windows_metadata::parse_restore_point),
+        signed(
+            "unified_logging",
+            &[(0, b"\x00\x10\x00\x00\x11\x00\x00\x00\xd0\x00\x00\x00\x00\x00\x00\x00")],
+            unified_logging::parse,
+        ),
         tried("usnjrnl", mft::parse_usnjrnl),
         tried("utmp", utmp::parse_utmp),
         signed("utmpx", &[(0, b"utmpx-1.00\0")], utmp::parse_utmpx),
