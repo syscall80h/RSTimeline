@@ -1,6 +1,6 @@
 //! Windows shell item lists.
 
-use crate::bytes::{cp1252, guid, until_nul, utf16, utf16_len, Bytes};
+use crate::bytes::{cp1252, guid, until_nul, utf16_len, utf16_path, Bytes, SURROGATES};
 use crate::datetime::Dt;
 use crate::engine::Ctx;
 use crate::value::EventData;
@@ -49,6 +49,7 @@ pub fn sanitize(path: &str) -> String {
         match c as u32 {
             0x5c => out.push_str("\\\\"),
             v @ (0..=31 | 127..=159) => out.push_str(&format!("\\x{:02x}", v)),
+            v @ SURROGATES.. => out.push_str(&format!("\\U{:08x}", v - SURROGATES + 0xd800)),
             _ => out.push(c),
         }
     }
@@ -170,7 +171,7 @@ fn file_entry(d: &[u8], class: u8, extensions: Vec<Extension>) -> Item {
     }
     let unicode = class & 4 != 0 || (d.len() > 30 && d[d.len() - 30..].starts_with(b"S.W.N.1"));
     let name = &d[14..];
-    let name = if unicode { utf16(&name[..utf16_len(name)]) } else { cp1252(until_nul(name)) };
+    let name = if unicode { utf16_path(name) } else { cp1252(until_nul(name)) };
     Item::FileEntry { modified: d.u32(8).unwrap_or(0), name, extensions }
 }
 
@@ -221,12 +222,12 @@ fn file_entry_extension(d: &[u8]) -> Option<Extension> {
     let mut rest = names;
     if d.u16(16).ok()? > 0 {
         let size = utf16_len(names);
-        long_name = utf16(&names[..size]);
+        long_name = utf16_path(names);
         rest = names.tail(size + 2);
     }
     let localized_name = (localized_offset > 0 && !rest.is_empty()).then(|| {
         if version >= 7 {
-            utf16(&rest[..utf16_len(rest)])
+            utf16_path(rest)
         } else {
             cp1252(until_nul(rest))
         }

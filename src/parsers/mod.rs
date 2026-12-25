@@ -7,7 +7,9 @@ use crate::value::EventData;
 use crate::vfs::Entry;
 
 pub mod filestat;
+pub mod lnk;
 pub mod mft;
+pub mod olecf;
 pub mod prefetch;
 pub mod shell_items;
 pub mod winevt;
@@ -40,7 +42,14 @@ const fn tried(name: &'static str, parse: fn(&Ctx) -> Result<()>) -> Parser {
 
 pub fn all(filter: &ParserFilter) -> Vec<Parser> {
     let parsers = vec![
+        signed("custom_destinations", &[(-4, b"\xab\xfb\xbf\xba")], lnk::parse_custom_destinations),
+        signed("lnk", &[(4, b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F")], lnk::parse),
         signed("mft", &[(0, b"FILE")], mft::parse),
+        signed(
+            "olecf",
+            &[(0, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"), (0, b"\x0e\x11\xfc\r\xd0\xcf\x11\x0e")],
+            olecf::parse,
+        ),
         signed("prefetch", &[(4, b"SCCA"), (0, b"MAM\x04")], prefetch::parse),
         signed("winevt", &[(4, b"LfLe")], winevt::parse),
         signed("winevtx", &[(0, b"ElfFile\0")], winevtx::parse),

@@ -300,3 +300,16 @@ impl EventData {
         self.fields.iter().find(|f| f.0 == name).map(|f| &f.1)
     }
 }
+
+/// Returns a static copy of a name, for attributes that are named after the data.
+pub fn intern(name: &str) -> &'static str {
+    use std::sync::Mutex;
+    static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap();
+    if let Some(known) = names.iter().find(|n| **n == name) {
+        return known;
+    }
+    let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    names.push(name);
+    name
+}

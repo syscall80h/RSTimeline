@@ -66,6 +66,19 @@ pub fn utf16(data: &[u8]) -> String {
         .collect()
 }
 
+/// First of the characters that represent unpaired surrogates in paths.
+pub const SURROGATES: u32 = 0x10f800;
+
+/// Decodes a path up to the end-of-string character.
+///
+/// NTFS allows unpaired surrogates in names. These cannot be represented in
+/// UTF-8 and are mapped to private use characters, starting at `SURROGATES`.
+pub fn utf16_path(data: &[u8]) -> String {
+    char::decode_utf16(data[..utf16_len(data)].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])))
+        .map(|c| c.unwrap_or_else(|e| char::from_u32(SURROGATES + (e.unpaired_surrogate() as u32 - 0xd800)).unwrap()))
+        .collect()
+}
+
 pub fn utf16be(data: &[u8]) -> String {
     char::decode_utf16(data.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])))
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))

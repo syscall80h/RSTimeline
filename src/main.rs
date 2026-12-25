@@ -2,6 +2,7 @@
 
 mod binxml;
 mod bytes;
+mod cfb;
 mod compression;
 mod datetime;
 mod engine;
