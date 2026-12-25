@@ -1,5 +1,6 @@
 //! Decompression of files and of data embedded in other formats.
 
+use crate::bytes::Bytes;
 use crate::datetime::Dt;
 use crate::vfs::Data;
 use std::io::{self, Read, Write};
@@ -111,6 +112,74 @@ pub fn decompress_xz(data: &[u8]) -> io::Result<Vec<u8>> {
 
 pub fn zlib(data: &[u8]) -> io::Result<Vec<u8>> {
     read_all(flate2::read::ZlibDecoder::new(data))
+}
+
+pub fn bzip2(data: &[u8]) -> io::Result<Vec<u8>> {
+    read_all(bzip2_rs::DecoderReader::new(data))
+}
+
+pub fn lzfse(data: &[u8]) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    lzfse_rust::decode_bytes(data, &mut out).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    Ok(out)
+}
+
+/// Decompresses LZVN data without the block header that is needed to decompress it as LZFSE.
+fn lzvn(data: &[u8], size: usize) -> io::Result<Vec<u8>> {
+    let mut block = b"bvxn".to_vec();
+    block.extend_from_slice(&(size as u32).to_le_bytes());
+    block.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    block.extend_from_slice(data);
+    block.extend_from_slice(b"bvx$");
+    lzfse(&block)
+}
+
+/// Returns the compression method and size of a file from its com.apple.decmpfs attribute.
+pub fn decmpfs_header(attribute: &[u8]) -> Option<(u32, u64)> {
+    let header = attribute.get(..16).filter(|header| header.starts_with(b"fpmc"))?;
+    Some((header.u32(4).ok()?, header.u64(8).ok()?))
+}
+
+/// Determines if the compressed data of a file is stored in its resource fork.
+pub fn is_decmpfs_resource(method: u32) -> bool {
+    matches!(method, 4 | 8 | 10 | 12)
+}
+
+/// Decompresses a file of macOS that is stored in the com.apple.decmpfs attribute or the resource fork.
+pub fn decmpfs(attribute: &[u8], resource_fork: impl FnOnce() -> io::Result<Data>) -> io::Result<Data> {
+    const BLOCK_SIZE: usize = 65536;
+    let invalid = |error: String| io::Error::new(io::ErrorKind::InvalidData, error);
+    let (method, size) = decmpfs_header(attribute).ok_or_else(|| invalid("invalid compressed data attribute".to_owned()))?;
+    let decompress = |data: &[u8], out: &mut [u8]| -> io::Result<()> {
+        // The first byte indicates data that is not compressed.
+        let block = match (method, data.first()) {
+            (3 | 4 | 11 | 12, Some(0xff)) | (7 | 8, Some(0x06)) | (9 | 10, Some(0xcc)) => data[1..].to_vec(),
+            (3 | 4, _) => zlib(data)?,
+            (7 | 8, _) => lzvn(data, out.len())?,
+            (11 | 12, _) => lzfse(data)?,
+            _ => return Err(invalid(format!("unsupported compression method: {}", method))),
+        };
+        out.copy_from_slice(block.at(0, out.len())?);
+        Ok(())
+    };
+    if !is_decmpfs_resource(method) {
+        return build_data(size, |out| decompress(&attribute[16..], out));
+    }
+    let fork = resource_fork()?;
+    build_data(size, |out| {
+        // The table has the offset and size of every block, or for newer methods the offsets including that of the end.
+        let base = if method == 4 { fork.u32be(0)? as usize + 4 } else { 0 };
+        for (index, block) in out.chunks_mut(BLOCK_SIZE).enumerate() {
+            let (offset, block_size) = if method == 4 {
+                (fork.u32(base + 4 + index * 8)? as usize, fork.u32(base + 8 + index * 8)? as usize)
+            } else {
+                let offset = fork.u32(index * 4)? as usize;
+                (offset, (fork.u32(index * 4 + 4)? as usize).saturating_sub(offset))
+            };
+            decompress(fork.at(base + offset, block_size)?, block)?;
+        }
+        Ok(())
+    })
 }
 
 pub fn zstd(data: &[u8]) -> io::Result<Vec<u8>> {
@@ -318,6 +387,28 @@ pub fn lzxpress(data: &[u8], size: usize) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decompresses_decmpfs() {
+        let attribute = |method: u8, size: u8, data: &[u8]| {
+            [b"fpmc", &[method, 0, 0, 0, size, 0, 0, 0, 0, 0, 0, 0][..], data].concat()
+        };
+        let none = || Err(io::ErrorKind::NotFound.into());
+        assert_eq!(&*decmpfs(&attribute(3, 4, b"\xfftest"), none).unwrap(), b"test");
+        // Literal bytes and the end of the stream.
+        assert_eq!(&*decmpfs(&attribute(7, 4, b"\xe4test\x06\0\0\0\0\0\0\0"), none).unwrap(), b"test");
+        assert_eq!(&*decmpfs(&attribute(11, 4, b"bvx-\x04\0\0\0testbvx$"), none).unwrap(), b"test");
+        // Two blocks in a resource fork.
+        let blocks = || {
+            let mut fork = vec![12, 0, 0, 0, 13, 0, 1, 0, 19, 0, 1, 0, 0xcc];
+            fork.extend_from_slice(&[b'a'; 65536]);
+            fork.extend_from_slice(b"\xcc--end");
+            Ok(Data::Owned(fork))
+        };
+        let size = [5, 0, 1, 0, 0, 0, 0, 0];
+        let data = decmpfs(&[&b"fpmc\x0a\0\0\0"[..], &size].concat(), blocks).unwrap();
+        assert_eq!((data.len(), &data[65534..]), (65541, &b"aa--end"[..]));
+    }
 
     #[test]
     fn decompresses_lznt1() {

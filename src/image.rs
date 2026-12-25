@@ -5,12 +5,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::bytes::{guid, Bytes, Truncated};
-use crate::compression::build_data;
+use crate::compression::{self, build_data};
+use crate::plist::Plist;
 use crate::vfs::{Data, FileSystem, OsFileSystem};
 use crate::vshadow::Snapshot;
 
 const SECTOR_SIZE: u64 = 512;
 const NUMBER_OF_CACHED_CHUNKS: usize = 1024;
+const NUMBER_OF_CACHED_RUNS: usize = 128;
+
+/// Types of the parts of an Apple disk image, others are compressed.
+const UDIF_ZERO: u32 = 0;
+const UDIF_STORED: u32 = 1;
+const UDIF_IGNORED: u32 = 2;
+const UDIF_COMMENT: u32 = 0x7fff_fffe;
+const UDIF_END: u32 = 0xffff_ffff;
 
 /// Location of a chunk: the kind (2 bits), segment file (14 bits) and offset (48 bits).
 type Chunk = u64;
@@ -23,6 +32,16 @@ const OFFSET_MASK: Chunk = (1 << 48) - 1;
 
 type CachedChunk = Mutex<Option<(u64, Arc<Vec<u8>>)>>;
 
+/// Part of an Apple disk image, the sizes of which differ.
+struct Run {
+    /// Offset in the uncompressed image.
+    start: u64,
+    size: u64,
+    kind: u32,
+    offset: usize,
+    stored_size: usize,
+}
+
 /// An image, which consists of chunks that can be compressed.
 pub struct Image {
     /// dfVFS type indicator.
@@ -31,6 +50,8 @@ pub struct Image {
     segments: Vec<Arc<Data>>,
     chunk_size: u64,
     chunks: Vec<Chunk>,
+    /// Used instead of chunks by Apple disk images.
+    runs: Vec<Run>,
     cache: Vec<CachedChunk>,
 }
 
@@ -54,6 +75,7 @@ impl Image {
             segments: vec![data.clone()],
             chunk_size,
             chunks,
+            runs: Vec::new(),
             cache: (0..NUMBER_OF_CACHED_CHUNKS).map(|_| Mutex::default()).collect(),
         };
         let footer = data.tail(data.len().saturating_sub(512));
@@ -78,6 +100,10 @@ impl Image {
         } else if footer.starts_with(b"conectix") {
             let (size, chunk_size, chunks) = read_vhd(&data, footer)?;
             Ok(image("VHDI", size, chunk_size, chunks))
+        } else if footer.starts_with(b"koly") {
+            let runs = read_udif(&data, footer)?;
+            let size = runs.last().map_or(0, |run| run.start + run.size);
+            Ok(Image { runs, ..image("MODI", size, 1, Vec::new()) })
         } else {
             let mut segments = vec![data.clone()];
             for path in raw_segment_paths(path) {
@@ -114,6 +140,9 @@ impl Image {
     }
 
     fn read_at(&self, mut offset: u64, mut buffer: &mut [u8]) -> io::Result<()> {
+        if !self.runs.is_empty() {
+            return self.read_runs(offset, buffer);
+        }
         while !buffer.is_empty() {
             let (index, chunk_offset) = (offset / self.chunk_size, offset % self.chunk_size);
             let size = (self.chunk_size - chunk_offset).min(buffer.len() as u64) as usize;
@@ -130,6 +159,49 @@ impl Image {
         Ok(())
     }
 
+    fn read_runs(&self, mut offset: u64, mut buffer: &mut [u8]) -> io::Result<()> {
+        while !buffer.is_empty() {
+            let index = self.runs.partition_point(|run| run.start + run.size <= offset);
+            let run = self.runs.get(index).ok_or(io::ErrorKind::UnexpectedEof)?;
+            // Ranges that are not described by a run are empty.
+            let is_gap = run.start > offset;
+            let run_offset = offset.saturating_sub(run.start);
+            let available = if is_gap { run.start - offset } else { run.size - run_offset };
+            let size = available.min(buffer.len() as u64) as usize;
+            let (part, rest) = buffer.split_at_mut(size);
+            match run.kind {
+                _ if is_gap => part.fill(0),
+                UDIF_ZERO | UDIF_IGNORED => part.fill(0),
+                UDIF_STORED => part.copy_from_slice(self.segments[0].at(run.offset + run_offset as usize, size)?),
+                _ => part.copy_from_slice(&self.decompress_run(index)?[run_offset as usize..][..size]),
+            }
+            offset += size as u64;
+            buffer = rest;
+        }
+        Ok(())
+    }
+
+    fn decompress_run(&self, index: usize) -> io::Result<Arc<Vec<u8>>> {
+        // The runs are larger than the chunks of other images.
+        let slot = &self.cache[index % NUMBER_OF_CACHED_RUNS];
+        if let Some((_, data)) = slot.lock().unwrap().as_ref().filter(|(cached, _)| *cached == index as u64) {
+            return Ok(data.clone());
+        }
+        let run = &self.runs[index];
+        let stored = self.segments[0].at(run.offset, run.stored_size)?;
+        let mut data = match run.kind {
+            0x8000_0005 => compression::zlib(stored)?,
+            0x8000_0006 => compression::bzip2(stored)?,
+            0x8000_0007 => compression::lzfse(stored)?,
+            0x8000_0008 => compression::decompress_xz(stored)?,
+            kind => return Err(invalid(format!("unsupported compression method: 0x{:08x}", kind))),
+        };
+        data.resize(run.size as usize, 0);
+        let data = Arc::new(data);
+        *slot.lock().unwrap() = Some((index as u64, data.clone()));
+        Ok(data)
+    }
+
     /// Returns data that is stored in one part, without copying it.
     fn slice(&self, offset: u64, size: usize) -> Option<Data> {
         let (index, chunk_offset) = (offset / self.chunk_size, offset % self.chunk_size);
@@ -143,6 +215,39 @@ impl Image {
         let offset = (chunks[0] & OFFSET_MASK) as usize + chunk_offset as usize;
         (offset + size <= segment.len()).then_some(Data::Slice(segment, offset, size))
     }
+}
+
+/// Reads the block tables of an Apple disk image, which are in a property list.
+fn read_udif(data: &[u8], footer: &[u8]) -> io::Result<Vec<Run>> {
+    const MAXIMUM_RUN_SIZE: u64 = 1 << 30;
+    let list = data.at(footer.u64be(216)? as usize, footer.u64be(224)? as usize)?;
+    let list = Plist::parse(list).map_err(|_| invalid("unable to read property list"))?;
+    let tables = list.get("resource-fork").and_then(|resources| resources.get("blkx"));
+    let tables = tables.ok_or_else(|| invalid("missing block tables"))?;
+    let data_offset = footer.u64be(24)?;
+    let mut runs = Vec::new();
+    for table in tables.array() {
+        let Some(Plist::Data(table)) = table.get("Data") else { continue };
+        let start = table.u64be(8)?;
+        for entry in table.at(204, table.u32be(200)? as usize * 40)?.chunks_exact(40) {
+            let run = Run {
+                start: start.saturating_add(entry.u64be(8)?).saturating_mul(SECTOR_SIZE),
+                size: entry.u64be(16)?.saturating_mul(SECTOR_SIZE),
+                kind: entry.u32be(0)?,
+                offset: data_offset.saturating_add(table.u64be(24)?).saturating_add(entry.u64be(24)?) as usize,
+                stored_size: entry.u64be(32)? as usize,
+            };
+            // The other types are comments and the end of the table.
+            if run.size > 0 && !matches!(run.kind, UDIF_COMMENT | UDIF_END) {
+                if run.kind >> 31 == 1 && run.size > MAXIMUM_RUN_SIZE {
+                    return Err(invalid("invalid block table"));
+                }
+                runs.push(run);
+            }
+        }
+    }
+    runs.sort_by_key(|run| run.start);
+    Ok(runs)
 }
 
 fn map(path: &Path) -> io::Result<Arc<Data>> {
@@ -503,6 +608,11 @@ impl Volume {
 
     /// Reads data that is stored in parts: the offset in the data, size and location of each.
     pub fn read_parts(&self, parts: &[(u64, u64, u64)], size: u64) -> io::Result<Data> {
+        // The size of a sparse file can be corrupted, processing exbibytes of zeros would never end.
+        const MAXIMUM_SPARSE_SIZE: u64 = 1 << 40;
+        if size > self.size.max(MAXIMUM_SPARSE_SIZE) {
+            return Err(invalid("sparse file is too large"));
+        }
         if let [(0, part_size, location)] = parts {
             if let Some(data) = Some(size).filter(|size| part_size >= size).and_then(|size| self.slice(*location, size as usize)) {
                 return Ok(data);
@@ -574,6 +684,13 @@ impl Volume {
         if let Some(label) = start.chunks_exact(512).take(4).position(|sector| sector.starts_with(b"LABELONE")) {
             return self.logical_volumes(label as u64 * SECTOR_SIZE).map(Some);
         }
+        if start.starts_with(b"ER") {
+            for sector_size in [512, 2048] {
+                if start.at(sector_size, 2).is_ok_and(|signature| signature == b"PM") {
+                    return self.apple_partitions(sector_size as u64).map(Some);
+                }
+            }
+        }
         if start.at(510, 2).is_ok_and(|signature| signature == b"\x55\xaa") {
             let partitions = self.mbr_partitions()?;
             return Ok(Some(partitions).filter(|partitions| !partitions.is_empty()));
@@ -600,6 +717,27 @@ impl Volume {
             );
             let size = (last + 1).saturating_sub(first) * sector_size;
             volumes.extend(self.partition(first * sector_size, size, name, path_spec));
+        }
+        Ok(volumes)
+    }
+
+    fn apple_partitions(&self, sector_size: u64) -> io::Result<Vec<Volume>> {
+        const MAXIMUM_ENTRIES: u32 = 1024;
+        let count = self.read(sector_size, 512)?.u32be(4)?.min(MAXIMUM_ENTRIES) as u64;
+        let mut volumes = Vec::new();
+        // The first entry is that of the partition map itself.
+        for index in 1..count {
+            let entry = self.read((index + 1) * sector_size, 512)?;
+            if !entry.starts_with(b"PM") {
+                break;
+            }
+            let name = format!("p{}", index);
+            let path_spec = format!(
+                "{{\"__type__\": \"PathSpec\", \"entry_index\": {}, \"location\": \"/{}\", \"parent\": {}, \"type_indicator\": \"APM\"}}",
+                index - 1, name, self.path_spec
+            );
+            let (first, size) = (entry.u32be(8)? as u64 * sector_size, entry.u32be(12)? as u64 * sector_size);
+            volumes.extend(self.partition(first, size, name, path_spec));
         }
         Ok(volumes)
     }

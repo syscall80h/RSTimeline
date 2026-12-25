@@ -74,14 +74,16 @@ timesketch_importer --sketch_id 1 --timeline_name host1 timeline.jsonl
 ## Supported sources
 
 - **Parsers**: the 247 parsers and plugins of Plaso that `--list-parsers` prints, with the same names.
-- **Images**: raw (also split as `.001`), EWF (`.E01`, also split), QCOW2, VHD, VHDX and VMDK.
-- **Volumes**: MBR and GPT partitions, linear LVM volumes and NTFS volume shadow copies.
+- **Images**: raw (also split as `.001`), EWF (`.E01`, also split), QCOW2, VHD, VHDX, VMDK and Apple disk images (`.dmg`).
+- **Volumes**: MBR, GPT and Apple partitions, APFS containers, linear LVM volumes and NTFS volume shadow copies.
 - **File systems**: NTFS (compressed and sparse files, alternate data streams, Windows Overlay Filter),
-  ext2, ext3, ext4, FAT12, FAT16, FAT32 and exFAT.
+  APFS and HFS+ (compressed files, hard links, resource forks), ext2, ext3, ext4, XFS (versions 4 and 5),
+  FAT12, FAT16, FAT32, exFAT and ISO 9660 (Joliet and Rock Ridge names).
 
-Not supported, although Plaso does: APFS, HFS+, XFS and ISO 9660 file systems, encrypted volumes (BitLocker, LUKS,
-FileVault), EWF version 2 (`.Ex01`), differential images, the `.plaso` storage format and the analysis plugins and
-event filters of `psort`. Mount such a volume and process it as a directory.
+Not supported, although Plaso does: encrypted volumes (BitLocker, LUKS, FileVault, encrypted APFS volumes, which are
+skipped), sparse disk images of macOS, EWF version 2 (`.Ex01`), differential images, the `.plaso` storage format and the
+analysis plugins and event filters of `psort`. Mount such a volume and process it as a directory. APFS snapshots, Fusion
+drives and UDF file systems are not supported either.
 
 ## Differences with Plaso
 
@@ -89,7 +91,7 @@ The output was compared event by event with that of Plaso on all of its test fil
 
 **Time zones.** The time zone that is found in a directory or archive is applied to local times, Plaso only does so for
 disk images. The time zone is printed, and `--timezone` overrides it. Dates of files on FAT and exFAT file systems are
-correct, those of Plaso are 31 days late.
+correct, those of Plaso are 31 days late. Dates on ISO 9660 file systems have an offset from UTC, which Plaso ignores.
 
 **Windows event messages.** Message strings are read from the DLL files in the evidence when these are present, then from
 the database that is part of Plaso. Plaso loses messages when the registry defines a provider without its DLL file.
@@ -100,11 +102,14 @@ the database that is part of Plaso. Plaso loses messages when the registry defin
 - systemd journals after a compact one, BSM records with socket addresses or groups, a certificate date in a KeyChain
 - syslog process identifiers of more than 5 digits, control characters in log lines, IIS logs that repeat their header
 - extended attribute names of ext files that Plaso forgets, change journals (`$J`) in a collection of files
+- Rock Ridge names on ISO 9660 file systems, of which Plaso only has the short names, and files with multiple extents
+- sparse files and files of multiple LZFSE blocks on APFS, for which Plaso has a wrong hash or an error
 - UTF-16 names of `winpca` files, empty columns of `mcafee_protection`
 
 **Other values.** Offsets in `bodyfile` and `android_logcat` are those of the line. Firefox cookies that match both versions
 are always reported as `firefox_10_cookies` and the keys of an AMCache by `amcache`, Plaso picks one at random. The width
-and precision of numbers in macOS unified logs are not swapped.
+and precision of numbers in macOS unified logs are not swapped. The content of sparse files of more than 1 TiB is not
+read when they are larger than their volume.
 
 ## Development
 

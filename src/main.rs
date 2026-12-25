@@ -1,5 +1,6 @@
 //! Fast DFIR super timeline generator with Plaso compatible output.
 
+mod apfs;
 mod archive;
 mod binxml;
 mod bytes;
@@ -11,7 +12,9 @@ mod ese;
 mod ext;
 mod fat;
 mod formatters;
+mod hfs;
 mod image;
+mod iso9660;
 mod msie_zones;
 mod ntfs;
 mod ntfs_volume;
@@ -30,6 +33,7 @@ mod vfs;
 mod vshadow;
 mod windows_tables;
 mod winevt_rc;
+mod xfs;
 
 use anyhow::{bail, Context, Result};
 use clap::Parser;

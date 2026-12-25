@@ -155,10 +155,10 @@ pub fn path_spec(entry: &Entry) -> String {
     if let Some(stream) = &entry.stream {
         fields.push(("data_stream", json_string(stream)));
     }
-    if let Some(identifier) = entry.inode.filter(|_| indicator == "FAT") {
+    if let Some(identifier) = entry.inode.filter(|_| matches!(indicator, "APFS" | "FAT" | "HFS")) {
         fields.push(("identifier", identifier.to_string()));
     }
-    if let Some(inode) = entry.inode.filter(|_| indicator == "EXT") {
+    if let Some(inode) = entry.inode.filter(|_| matches!(indicator, "EXT" | "TSK" | "XFS")) {
         fields.push(("inode", inode.to_string()));
     }
     if indicator != "GZIP" && compression.is_none() {

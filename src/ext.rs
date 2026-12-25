@@ -113,6 +113,7 @@ impl ExtFileSystem {
             modification: time(16, 136),
             creation: time(144, 148).filter(|_| has_extra_times && (inode.u32(144) != Ok(0) || inode.u32(148) != Ok(0))),
             deletion: Some(inode.u32(20)?).filter(|seconds| *seconds != 0).map(Dt::posix),
+            ..Times::default()
         };
         entry.attribute_names = self.attribute_names(&inode).unwrap_or_default();
         Ok(entry)

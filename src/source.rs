@@ -5,14 +5,18 @@ use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 
+use crate::apfs::{self, ApfsFileSystem};
 use crate::archive::{archive_type, ArchiveFileSystem};
 use crate::compression::decompress_stream;
 use crate::engine::path_spec;
 use crate::ext::ExtFileSystem;
 use crate::fat::FatFileSystem;
+use crate::hfs::HfsFileSystem;
 use crate::image::{Image, Volume};
+use crate::iso9660::IsoFileSystem;
 use crate::ntfs_volume::NtfsFileSystem;
 use crate::vfs::{DerivedFileSystem, Entry, FileSystem, Kind, OsFileSystem};
+use crate::xfs::XfsFileSystem;
 
 /// Selection of partitions, volumes or snapshots by number.
 #[derive(Clone)]
@@ -125,6 +129,17 @@ fn open_volume(volume: Volume, selections: &Selections, depth: usize, roots: &mu
         roots.push(FatFileSystem::open(volume).context("unable to read FAT file system")?);
         return Ok(());
     }
+    if XfsFileSystem::is_supported(&start) {
+        roots.push(XfsFileSystem::open(volume).context("unable to read XFS file system")?);
+        return Ok(());
+    }
+    if HfsFileSystem::is_supported(&start) {
+        roots.push(HfsFileSystem::open(volume).context("unable to read HFS+ file system")?);
+        return Ok(());
+    }
+    if apfs::is_container(&start) {
+        return open_apfs(&volume, selections, roots);
+    }
     if let Some(name) = unsupported_file_system(&start) {
         eprintln!("{}: {} is not supported, skipped", if volume.name.is_empty() { "image" } else { &volume.name }, name);
         return Ok(());
@@ -132,6 +147,7 @@ fn open_volume(volume: Volume, selections: &Selections, depth: usize, roots: &mu
     if depth == MAXIMUM_DEPTH {
         return Ok(());
     }
+    let number_of_roots = roots.len();
     for (index, volume) in volume.volumes().context("unable to read partitions")?.into_iter().flatten().enumerate() {
         let selection = if volume.name.starts_with("lvm") { &selections.volumes } else { &selections.partitions };
         if !selection.contains(index + 1) {
@@ -141,6 +157,30 @@ fn open_volume(volume: Volume, selections: &Selections, depth: usize, roots: &mu
         let name = volume.name.clone();
         if let Err(error) = open_volume(volume, selections, depth + 1, roots) {
             eprintln!("{}: {:#}", name, error);
+        }
+    }
+    if IsoFileSystem::is_supported(&volume) {
+        if roots.len() == number_of_roots {
+            roots.push(IsoFileSystem::open(volume).context("unable to read ISO 9660 file system")?);
+        } else {
+            // It can be the remainder of an image that was written to the disk before.
+            eprintln!("ISO 9660 file system besides partitions skipped, use --partitions none to process it instead");
+        }
+    }
+    Ok(())
+}
+
+fn open_apfs(container: &Volume, selections: &Selections, roots: &mut Vec<Entry>) -> Result<()> {
+    for (index, volume) in apfs::volumes(container).context("unable to read APFS container")?.into_iter().enumerate() {
+        if !selections.volumes.contains(index + 1) {
+            continue;
+        }
+        // The other volumes are still processed when one is corrupted.
+        let name = volume.name.clone();
+        match ApfsFileSystem::open(volume) {
+            Ok(Some(root)) => roots.push(root),
+            Ok(None) => eprintln!("{}: encrypted volumes are not supported, skipped", name),
+            Err(error) => eprintln!("{}: unable to read APFS file system: {}", name, error),
         }
     }
     Ok(())
@@ -175,14 +215,10 @@ fn open_ntfs(volume: Volume, selections: &Selections, roots: &mut Vec<Entry>) ->
 }
 
 fn unsupported_file_system(start: &[u8]) -> Option<&'static str> {
-    const SIGNATURES: [(usize, &[u8], &str); 7] = [
+    const SIGNATURES: [(usize, &[u8], &str); 3] = [
         (3, b"-FVE-FS-", "BitLocker"),
         (3, b"ReFS\0", "ReFS"),
         (0, b"LUKS\xba\xbe", "LUKS"),
-        (0, b"XFSB", "XFS"),
-        (32, b"NXSB", "APFS"),
-        (1024, b"H+", "HFS+"),
-        (1024, b"HX", "HFSX"),
     ];
     let signature = SIGNATURES.iter().find(|(offset, signature, _)| {
         start.get(*offset..).is_some_and(|data| data.starts_with(signature))

@@ -91,6 +91,54 @@ fn volume_shadow_copies() {
     );
 }
 
+/// Returns the first event of a file.
+fn find<'a>(events: &'a [Value], display_name: &str) -> &'a Value {
+    events.iter().find(|event| event["display_name"] == display_name).unwrap()
+}
+
+/// SHA-256 hash of the same file in the images of Plaso.
+const PASSWORDS_HASH: &str = "02a2a6af2f1ecf4720d7d49d640f0d0a269a7ec733e41973bdd34f09dad0e252";
+
+#[test]
+fn disk_image_with_apfs_container() {
+    let (_directory, path) = decompress("apfs.dmg");
+    let events = events(&path, &[]);
+    assert_eq!(events.len(), 55);
+    let event = find(&events, "APFS:/passwords.txt");
+    assert_eq!(event["sha256_hash"], PASSWORDS_HASH);
+    assert_eq!(event["pathspec"]["parent"]["location"], "/apfs1");
+}
+
+#[test]
+fn compressed_disk_image_with_hfs_file_system() {
+    let events = events(&test_file("hfsplus_zlib.dmg"), &[]);
+    assert_eq!(events.len(), 39);
+    assert_eq!(find(&events, "HFS:/passwords.txt")["sha256_hash"], PASSWORDS_HASH);
+    assert_eq!(find(&events, "HFS:/a_link")["file_entry_type"], "link");
+}
+
+#[test]
+fn image_with_xfs_file_system() {
+    let (_directory, path) = decompress("xfs.raw");
+    let events = events(&path, &[]);
+    assert_eq!(events.len(), 424);
+    assert_eq!(find(&events, "XFS:/a_directory/a_file")["attribute_names"][0], "user.myxattr");
+    let sparse_file = find(&events, "XFS:/sparse");
+    assert_eq!(sparse_file["file_size"], 100_003);
+    assert_eq!(sparse_file["sha256_hash"], "9e46b529d4c7c5464586ae5ee5fe24b3145376ce6855984efe9b83f2725daa32");
+}
+
+#[test]
+fn image_with_iso9660_file_system() {
+    let (_directory, path) = decompress("iso9660.raw");
+    let events = events(&path, &[]);
+    assert_eq!(events.len(), 5);
+    let event = find(&events, "TSK:/PASSWORDS.TXT");
+    assert_eq!(event["sha256_hash"], PASSWORDS_HASH);
+    // The offset of UTC+2 is applied, contrary to Plaso.
+    assert_eq!(event["timestamp"], 1_626_962_852_000_000_i64);
+}
+
 #[test]
 fn output_formats_have_the_same_events() {
     let source = test_file("syslog.tgz");

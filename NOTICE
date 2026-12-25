@@ -5,7 +5,7 @@ This product contains and is derived from data and definitions of Plaso
 (https://github.com/log2timeline/plaso):
 
   data/formatters, data/timeliner.yaml, data/presets.yaml, data/winevt-rc.db.gz
-  and the test files in tests/data
+  and the test files in tests/data, except xfs.raw.gz
 
 Copyright (C) 2012, Log2Timeline maintainers
 <log2timeline-maintainers@googlegroups.com>

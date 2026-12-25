@@ -370,6 +370,7 @@ impl NtfsFileSystem {
             change: time(16),
             access: time(24),
             deletion: None,
+            ..Times::default()
         };
         let mut entries = vec![entry.clone()];
         for stream in streams.iter().filter(|stream| !stream.name.is_empty() && !(is_wof && stream.name == WOF_STREAM)) {

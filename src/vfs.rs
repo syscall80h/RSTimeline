@@ -60,6 +60,8 @@ impl Kind {
 #[derive(Clone, Default, Debug)]
 pub struct Times {
     pub access: Option<Dt>,
+    pub added: Option<Dt>,
+    pub backup: Option<Dt>,
     pub change: Option<Dt>,
     pub creation: Option<Dt>,
     pub modification: Option<Dt>,

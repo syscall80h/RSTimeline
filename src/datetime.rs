@@ -20,6 +20,9 @@ pub enum Kind {
     Uuid,
     FatTimestamp,
     Cocoa,
+    Apfs,
+    /// Time of The Sleuth Kit, without fraction of second.
+    Tsk,
 }
 
 struct KindInfo {
@@ -48,6 +51,8 @@ impl Kind {
             Kind::Uuid => k("UUIDTime", 10_000_000, 12_219_292_800, 0, (1i128 << 60) - 1),
             Kind::FatTimestamp => k("FATTimestamp", 100, -315_532_800, 0, i128::MAX),
             Kind::Cocoa => k("CocoaTime", 1, -978_307_200, i128::MIN, i128::MAX),
+            Kind::Apfs => k("APFSTime", 1_000_000_000, 0, I64MIN, I64MAX),
+            Kind::Tsk => k("TSKTime", 1, 0, I64MIN, I64MAX),
         }
     }
 }
@@ -389,6 +394,9 @@ impl Dt {
         let _ = write!(s, "{{\"__class_name__\": \"{}\", \"__type__\": \"DateTimeValues\"", class);
         if let Repr::Fat(v) = &self.repr {
             let _ = write!(s, ", \"fat_date_time\": {}", v);
+        }
+        if let Repr::Int(Kind::Tsk, _) = &self.repr {
+            s.push_str(", \"fraction_of_second\": null");
         }
         if self.is_delta {
             s.push_str(", \"is_delta\": true");

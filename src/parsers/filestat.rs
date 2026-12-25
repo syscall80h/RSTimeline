@@ -8,7 +8,9 @@ pub fn parse(ctx: &Ctx) {
     let mut event = EventData::new("fs:stat");
     event
         .set("access_time", entry.times.access.clone())
+        .set("added_time", entry.times.added.clone())
         .set("attribute_names", (!entry.attribute_names.is_empty()).then(|| entry.attribute_names.clone()))
+        .set("backup_time", entry.times.backup.clone())
         .set("change_time", entry.times.change.clone())
         .set("creation_time", entry.times.creation.clone())
         .set("deletion_time", entry.times.deletion.clone())
