@@ -192,6 +192,8 @@ fn main() -> Result<()> {
     let started = std::time::Instant::now();
     let source = arguments.source.clone().context("missing source")?;
     let source = std::fs::canonicalize(&source).with_context(|| format!("unable to open {}", source.display()))?;
+    // The canonical paths of Windows have a prefix that would be visible in the events.
+    let source = if cfg!(windows) { std::path::absolute(arguments.source.as_ref().unwrap_or(&source))? } else { source };
     let to_stdout = arguments.output.as_os_str() == "-";
     if !to_stdout && arguments.output.exists() && !arguments.overwrite {
         bail!("{} already exists, use --overwrite to replace it", arguments.output.display());

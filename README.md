@@ -6,6 +6,13 @@ RSTimeline reads the same evidence as [Plaso](https://github.com/log2timeline/pl
 produces the same events with the same field names, messages and parser names, and does so in a single step with one
 self-contained executable.
 
+Measured on a computer with 4 processor cores, compared with Plaso 20261121:
+
+| Evidence                                             | Events    | RSTimeline | Plaso (log2timeline and psort) |
+|------------------------------------------------------|-----------|------------|--------------------------------|
+| NTFS image with the test files of Plaso, 189 MiB     | 261 496   | 0.6 s      | 138 s                          |
+| Directory with 6 copies of all test files, 4.2 GiB   | 5 128 401 | 14 s       | not measured                   |
+
 ## Build
 
 A recent stable [Rust](https://www.rust-lang.org/tools/install) toolchain and a C compiler (for the bundled SQLite) are
@@ -51,7 +58,7 @@ Events are sorted by time and duplicates are removed. Useful options, see `--hel
 | `--vss-stores all`, `--vss-only`| process volume shadow copies, which are only reported by default            |
 | `--hashers md5,sha256`          | hashes of the files, `sha256` by default, `none` is faster                  |
 | `--output-fallback-hostname`    | add the name of the system to events without a hostname                    |
-| `--logfile warnings.log`        | write files and records that could not be parsed                            |
+| `--logfile warnings.log`       | write files and records that could not be parsed                            |
 
 Like Plaso, the presets of the operating system are used when one is found at the root of a directory or disk image.
 These do not include every parser, for example not `mft` on Windows. Use `--parsers all` for everything.
