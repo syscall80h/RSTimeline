@@ -377,7 +377,9 @@ fn list_attributes(event: &EventData, out: &mut String) {
 
 pub fn default_message(event: &EventData, out: &mut String) {
     out.push_str("<WARNING DEFAULT FORMATTER> Attributes: ");
-    list_attributes(event, out);
+    let mut event = event.clone();
+    event.fields.sort_by_key(|(name, _)| *name);
+    list_attributes(&event, out);
 }
 
 fn apply_helper<'a>(helper: &'a Helper, values: &mut Overlay<'a>, resources: &WinevtResources) {

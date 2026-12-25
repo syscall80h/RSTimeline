@@ -287,6 +287,22 @@ impl Dt {
         self
     }
 
+    /// Returns the year, month, day, hours, minutes and seconds, and the sub second part.
+    pub fn time_elements(&self) -> Option<([i32; 6], Sub)> {
+        match &self.repr {
+            Repr::Elements(elements, sub) => Some((*elements, *sub)),
+            _ => None,
+        }
+    }
+
+    /// Replaces the sub second part of time elements.
+    pub fn with_sub(mut self, value: Sub) -> Dt {
+        if let Repr::Elements(_, sub) = &mut self.repr {
+            *sub = value;
+        }
+        self
+    }
+
     /// Resolves relative time elements using a base date.
     pub fn apply_base_date(&self, base: (i32, i32, i32)) -> Option<Dt> {
         let Repr::Elements(e, sub) = &self.repr else { return None };

@@ -101,6 +101,18 @@ pub fn until_nul(data: &[u8]) -> &[u8] {
 }
 
 /// Decodes a UTF-8 string up to the end-of-string character.
+/// Decodes UTF-8 where invalid bytes are escaped as "\xNN".
+pub fn utf8_backslash(data: &[u8]) -> String {
+    let mut text = String::with_capacity(data.len());
+    for chunk in data.utf8_chunks() {
+        text.push_str(chunk.valid());
+        for byte in chunk.invalid() {
+            text.push_str(&format!("\\x{:02x}", byte));
+        }
+    }
+    text
+}
+
 pub fn utf8z(data: &[u8]) -> String {
     String::from_utf8_lossy(until_nul(data)).into_owned()
 }

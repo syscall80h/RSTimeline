@@ -474,6 +474,7 @@ impl App {
                 let fs: Arc<dyn FileSystem> = Arc::new(DerivedFileSystem {
                     type_indicator,
                     parent: path_spec(entry),
+                    container: entry.clone(),
                     data: Arc::new(content.data),
                 });
                 let derived = Entry {

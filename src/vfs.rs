@@ -123,6 +123,10 @@ pub trait FileSystem: Send + Sync {
     fn parent_path_spec(&self) -> Option<&str> {
         None
     }
+    /// File that contains the file system, for example a compressed file.
+    fn container(&self) -> Option<&Entry> {
+        None
+    }
     fn list(self: Arc<Self>, directory: &str) -> io::Result<Vec<Entry>>;
     fn lookup(self: Arc<Self>, path: &str) -> Option<Entry>;
     fn read(&self, entry: &Entry) -> io::Result<Data>;
@@ -244,6 +248,7 @@ pub struct DerivedFileSystem {
     pub type_indicator: &'static str,
     /// Serialized path specification of the compressed file.
     pub parent: String,
+    pub container: Entry,
     pub data: Arc<Vec<u8>>,
 }
 
@@ -253,6 +258,9 @@ impl FileSystem for DerivedFileSystem {
     }
     fn parent_path_spec(&self) -> Option<&str> {
         Some(&self.parent)
+    }
+    fn container(&self) -> Option<&Entry> {
+        Some(&self.container)
     }
     fn list(self: Arc<Self>, _directory: &str) -> io::Result<Vec<Entry>> {
         Ok(Vec::new())

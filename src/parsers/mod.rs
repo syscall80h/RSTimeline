@@ -28,6 +28,7 @@ pub mod prefetch;
 pub mod shell_items;
 pub mod sqlite;
 pub mod sqlite_hooks;
+pub mod text;
 pub mod wincc;
 pub mod windows_defender;
 pub mod windows_metadata;
@@ -91,6 +92,7 @@ pub fn all(filter: &ParserFilter) -> Vec<Parser> {
         tried("simatic_s7", wincc::parse_simatic_s7),
         signed("sqlite", &[(0, b"SQLite format 3")], sqlite::parse),
         tried("symantec_scanlog", dsv::parse_symantec),
+        tried("text", text::parse),
         tried("trendmicro_url", dsv::parse_trend_micro_web_reputation),
         tried("trendmicro_vd", dsv::parse_trend_micro_virus_detection),
         tried("wincc_sys", wincc::parse_system_log),
