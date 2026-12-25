@@ -426,7 +426,11 @@ impl Sink {
     }
 
     fn finish_run(&self, data: Vec<u8>, mut entries: Vec<Entry>) {
-        entries.sort_unstable_by_key(|e| (e.timestamp, e.hash));
+        // Duplicates are ordered by their contents to always keep the same one.
+        let contents = |e: &Entry| &data[e.offset as usize..][..e.length as usize];
+        entries.sort_unstable_by(|a, b| {
+            (a.timestamp, a.hash).cmp(&(b.timestamp, b.hash)).then_with(|| contents(a).cmp(contents(b)))
+        });
         entries.dedup_by_key(|e| (e.timestamp, e.hash | 1));
         let used = self.memory_used.fetch_add(data.capacity(), Ordering::Relaxed);
         if used + data.capacity() <= self.memory_limit {
@@ -533,7 +537,12 @@ fn merge_range(runs: &[Run], low: i64, high: i64) -> Vec<(u32, u32)> {
         let end = run.entries.partition_point(|e| e.timestamp <= high);
         items.extend((start..end).map(|i| (run.entries[i].timestamp, run.entries[i].hash, r as u32, i as u32)));
     }
-    items.sort_unstable();
+    let contents = |item: &(i64, u64, u32, u32)| {
+        let run = &runs[item.2 as usize];
+        let entry = &run.entries[item.3 as usize];
+        &run.bytes()[entry.offset as usize..][..entry.length as usize]
+    };
+    items.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then_with(|| contents(a).cmp(contents(b))));
     items.dedup_by_key(|i| (i.0, i.1 | 1));
     items.into_iter().map(|i| (i.2, i.3)).collect()
 }

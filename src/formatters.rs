@@ -238,7 +238,7 @@ fn compile(d: Definition) -> DataType {
         let mut ints = FxHashMap::default();
         let mut strs = FxHashMap::default();
         for (k, v) in &h.values {
-            match k.as_i64() {
+            match k.as_i64().or_else(|| k.as_f64().map(|v| v as i64)) {
                 Some(i) => {
                     ints.insert(i, yaml_str(v));
                 }
@@ -392,6 +392,7 @@ fn apply_helper<'a>(helper: &'a Helper, values: &mut Overlay<'a>, resources: &Wi
             let mapped = match value {
                 Value::Str(s) => strs.get(s.as_str()),
                 Value::Static(s) => strs.get(*s),
+                Value::Float(v) if v.fract() == 0.0 => ints.get(&(*v as i64)),
                 v => v.as_i64().and_then(|i| ints.get(&i)),
             };
             let result = match (mapped, default) {

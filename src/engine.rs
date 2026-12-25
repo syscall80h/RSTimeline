@@ -201,7 +201,7 @@ fn hash_fields(hashers: &[Hasher], data: &[u8]) -> Vec<(&'static str, Vec<u8>)> 
 }
 
 impl<'a> Ctx<'a> {
-    fn new(app: &'a App, entry: &'a Entry, data: &'a [u8], hashes: &[(&'static str, Vec<u8>)]) -> Self {
+    pub fn new(app: &'a App, entry: &'a Entry, data: &'a [u8], hashes: &[(&'static str, Vec<u8>)]) -> Self {
         let mut json = hashes.to_vec();
         json.push(("pathspec", path_spec(entry).into_bytes()));
         Ctx {

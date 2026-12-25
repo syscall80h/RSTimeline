@@ -20,6 +20,7 @@ pub enum Kind {
     Apfs,
     Uuid,
     FatTimestamp,
+    Cocoa,
 }
 
 struct KindInfo {
@@ -48,6 +49,7 @@ impl Kind {
             Kind::Apfs => k("APFSTime", 1_000_000_000, 0, I64MIN, I64MAX),
             Kind::Uuid => k("UUIDTime", 10_000_000, 12_219_292_800, 0, (1i128 << 60) - 1),
             Kind::FatTimestamp => k("FATTimestamp", 100, -315_532_800, 0, i128::MAX),
+            Kind::Cocoa => k("CocoaTime", 1, -978_307_200, i128::MIN, i128::MAX),
         }
     }
 }
@@ -55,6 +57,7 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatKind {
     Cocoa,
+    Posix,
     OleAutomation,
     Delphi,
 }
@@ -196,6 +199,9 @@ impl Dt {
     pub fn cocoa(v: f64) -> Dt {
         Dt::from_repr(Repr::Float(FloatKind::Cocoa, v))
     }
+    pub fn posix_float(v: f64) -> Dt {
+        Dt::from_repr(Repr::Float(FloatKind::Posix, v))
+    }
     pub fn ole(v: f64) -> Dt {
         Dt::from_repr(Repr::Float(FloatKind::OleAutomation, v))
     }
@@ -312,6 +318,7 @@ impl Dt {
                 }
                 match kind {
                     FloatKind::Cocoa => float_seconds_to_micros(*v) + 978_307_200_000_000,
+                    FloatKind::Posix => float_seconds_to_micros(*v),
                     _ => {
                         let days = if *v >= 0.0 { *v } else { v.ceil() - (v - v.ceil()) };
                         if *kind == FloatKind::Delphi && !(-693_593.0..2_958_466.0).contains(&days) {
@@ -350,6 +357,7 @@ impl Dt {
         let class = match &self.repr {
             Repr::Int(k, _) => k.info().name,
             Repr::Float(FloatKind::Cocoa, _) => "CocoaTime",
+            Repr::Float(FloatKind::Posix, _) => "PosixTime",
             Repr::Float(FloatKind::OleAutomation, _) => "OLEAutomationDate",
             Repr::Float(FloatKind::Delphi, _) => "DelphiDateTime",
             Repr::Fat(_) => "FATDateTime",

@@ -184,7 +184,12 @@ pub fn write_py_float(v: f64, out: &mut String) {
     } else {
         let a = v.abs();
         if a != 0.0 && !(1e-4..1e16).contains(&a) {
-            let s = format!("{:e}", v);
+            let mut s = format!("{:e}", v);
+            // When two shortest representations are equally close Python picks the even one.
+            let decimals = s.split_once('e').unwrap().0.split_once('.').map_or(0, |p| p.1.len());
+            if decimals >= 15 {
+                s = format!("{:.*e}", decimals, v);
+            }
             let (mantissa, exp) = s.split_once('e').unwrap();
             let exp: i32 = exp.parse().unwrap();
             let sign = if exp < 0 { '-' } else { '+' };
@@ -192,7 +197,14 @@ pub fn write_py_float(v: f64, out: &mut String) {
         } else if v == v.trunc() {
             let _ = write!(out, "{:.1}", v);
         } else {
+            let start = out.len();
             let _ = write!(out, "{}", v);
+            let digits = out[start..].bytes().filter(u8::is_ascii_digit).count();
+            if digits >= 16 {
+                let decimals = out[start..].split_once('.').map_or(0, |p| p.1.len());
+                out.truncate(start);
+                let _ = write!(out, "{:.*}", decimals, v);
+            }
         }
     }
 }
@@ -312,4 +324,56 @@ pub fn intern(name: &str) -> &'static str {
     let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
     names.push(name);
     name
+}
+
+impl From<&serde_json::Value> for Value {
+    fn from(value: &serde_json::Value) -> Value {
+        use serde_json::Value as Json;
+        match value {
+            Json::Null => Value::None,
+            Json::Bool(value) => (*value).into(),
+            Json::Number(number) => match (number.as_i64(), number.as_u64()) {
+                (Some(value), _) => value.into(),
+                (_, Some(value)) => value.into(),
+                _ => number.as_f64().into(),
+            },
+            Json::String(text) => text.into(),
+            Json::Array(items) => Value::List(items.iter().map(Value::from).collect()),
+            Json::Object(_) => json_to_py_string(value).into(),
+        }
+    }
+}
+
+/// Returns the equivalent of Python `str(json.loads(text))`.
+pub fn json_to_py_string(value: &serde_json::Value) -> String {
+    use serde_json::Value as Json;
+    fn write(value: &Json, out: &mut String) {
+        match value {
+            Json::Array(items) => {
+                out.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    out.push_str(if index > 0 { ", " } else { "" });
+                    write(item, out);
+                }
+                out.push(']');
+            }
+            Json::Object(items) => {
+                out.push('{');
+                for (index, (key, item)) in items.iter().enumerate() {
+                    out.push_str(if index > 0 { ", " } else { "" });
+                    write_py_str_repr(key, out);
+                    out.push_str(": ");
+                    write(item, out);
+                }
+                out.push('}');
+            }
+            _ => Value::from(value).write_repr(out),
+        }
+    }
+    let mut out = String::new();
+    match value {
+        Json::String(text) => out.push_str(text),
+        _ => write(value, &mut out),
+    }
+    out
 }

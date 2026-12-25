@@ -1,0 +1,1227 @@
+# Plugins of the SQLite parser.
+#
+# Derived from the SQLite plugins of Plaso (https://github.com/log2timeline/plaso).
+#
+# The fields map the attributes of an event to a column of the query, optionally
+# with a conversion, for example "webkit last_visit_time". The value "query" is
+# the query itself. A hook is a function that handles the other attributes.
+- name: android_airtag
+  tables:
+    beacon: [beaconId, deviceAddress, latitude, longitude, receivedAt, rssi]
+    device: [address, deviceId, deviceType, firstDiscovery, lastSeen, name, uniqueId]
+  queries:
+  - sql: SELECT beacon.latitude, beacon.longitude, beacon.rssi, device.address, device.firstDiscovery,
+      device.lastSeen, device.name FROM device INNER JOIN beacon ON device.address = beacon.deviceAddress
+    data_type: android:airtag:event
+    fields:
+      device_address: address
+      device_name: name
+      latitude: latitude
+      longitude: longitude
+      rssi: rssi
+    hook: android_airtag
+- name: android_app_launch
+  tables:
+    EchoAppLaunchMetricsEvents: [id, launchLocationId, packageName, predictionRank, predictionSourceId,
+      predictionUiSurfaceId, timestampMillis]
+  queries:
+  - sql: SELECT id, launchLocationId, packageName, predictionRank, predictionSourceId, predictionUiSurfaceId,
+      timestampMillis FROM EchoAppLaunchMetricsEvents
+    data_type: android:sqlite:app_launch
+    fields:
+      identifier: id
+      launch_location_identifier: launchLocationId
+      package_name: packageName
+      prediction_rank: predictionRank
+      prediction_source_identifier: predictionSourceId
+      prediction_ui_surface_identifier: predictionUiSurfaceId
+      start_time: java timestampMillis
+- name: android_app_usage
+  tables:
+    events: [_id, package_id, timestamp]
+    packages: [_id, package_name]
+  queries:
+  - sql: SELECT events.timestamp, packages.package_name FROM events JOIN packages ON packages._id = events.package_id
+    data_type: android:sqlite:app_usage
+    fields:
+      package_name: package_name
+      start_time: posix_ms timestamp
+- name: android_calls
+  tables:
+    calls: [_id, date, duration, name, number, type]
+  queries:
+  - sql: SELECT _id, date, duration, name, number, type FROM calls
+    data_type: android:event:call
+    fields:
+      call_type: type
+      duration: duration
+      name: name
+      number: number
+      offset: _id
+      query: query
+      start_time: java date
+    hook: end_time
+- name: android_communication_information
+  tables:
+    burners: [_id, alias, date_created, expiration_date, features, last_updated_date, name, phone_number_id,
+      renewal_date, total_minutes, user_id, voicemail_url]
+  queries:
+  - sql: SELECT alias, date_created, expiration_date, features, last_updated_date, name, phone_number_id,
+      renewal_date, total_minutes, user_id, voicemail_url FROM burners
+    data_type: android:burners
+    fields:
+      alias: alias
+      creation_time: java date_created
+      expiration_time: java expiration_date
+      last_updated_time: java last_updated_date
+      name: name
+      phone_number: phone_number_id
+      total_minutes: total_minutes
+      user_identifier: user_id
+      voicemail_url: voicemail_url
+- name: android_native_downloads
+  tables:
+    downloads: [_data, _id, current_bytes, deleted, description, destination, errorMsg, etag, is_visible_in_downloads_ui,
+      lastmod, mediaprovider_uri, mimetype, notificationpackage, status, title, total_bytes, uri, visibility]
+  queries:
+  - sql: SELECT _id, uri, _data, mimetype, destination, visibility, status, lastmod, notificationpackage,
+      total_bytes, current_bytes, etag, title, description, is_visible_in_downloads_ui, mediaprovider_uri,
+      deleted, errorMsg FROM downloads
+    data_type: android:sqlite:downloads
+    fields:
+      current_bytes: current_bytes
+      deleted: deleted
+      description: non_empty description
+      destination: destination
+      e_tag: etag
+      error_message: errorMsg
+      identifier: _id
+      is_visible_in_downloads_ui: is_visible_in_downloads_ui
+      media_provider_uri: mediaprovider_uri
+      mime_type: mimetype
+      modification_time: java lastmod
+      notification_package: notificationpackage
+      saved_to: _data
+      status: status
+      title: title
+      total_bytes: total_bytes
+      ui_visibility: visibility
+      uri: uri
+- name: android_sms
+  tables:
+    sms: [_id, address, body, date, read, type]
+  queries:
+  - sql: SELECT _id AS id, address, date, read, type, body FROM sms
+    data_type: android:messaging:sms
+    fields:
+      address: address
+      creation_time: java date
+      message_body: body
+      offset: id
+      query: query
+      sms_read: read
+      sms_type: type
+- name: android_turbo
+  tables:
+    battery_event: [battery_level, battery_saver, charge_type, timestamp_millis]
+  queries:
+  - sql: SELECT battery_level, battery_saver, charge_type, timestamp_millis FROM battery_event
+    data_type: android:event:battery
+    fields:
+      battery_level: battery_level
+      battery_saver: battery_saver
+      charge_type: charge_type
+      recorded_time: posix_ms timestamp_millis
+- name: android_viber_call
+  tables:
+    calls: [_id, date, duration, number, type, viber_call_type]
+  queries:
+  - sql: SELECT _id AS id, date, number, duration, type, viber_call_type FROM calls
+    data_type: android:viber:call
+    fields:
+      call_type: type
+      duration: duration
+      phone_number: number
+      start_time: java date
+      viber_call_type: viber_call_type
+    hook: end_time
+- name: android_webview
+  tables:
+    android_metadata: []
+    cookies: [_id, domain, expires, name, path, secure, value]
+  queries:
+  - sql: SELECT _id, name, value, domain, expires, path, secure FROM cookies
+    data_type: android:webview:cookie
+    fields:
+      cookie_name: name
+      data: value
+      hostname: domain
+      offset: _id
+      path: path
+      query: query
+      secure: secure
+    hook: android_webview_cookie
+- name: android_webviewcache
+  tables:
+    android_metadata: []
+    cache: [contentlength, expires, lastmodify, url]
+  queries:
+  - sql: SELECT url, contentlength, expires, lastmodify FROM cache
+    data_type: android:webviewcache
+    fields:
+      content_length: contentlength
+      expiration_time: java expires
+      last_modified_time: java lastmodify
+      query: query
+      url: url
+- name: appusage
+  tables:
+    application_usage: [app_path, app_version, bundle_id, event, last_time, number_times]
+  queries:
+  - sql: SELECT last_time, event, bundle_id, app_version, app_path, number_times FROM application_usage
+    data_type: macos:application_usage:entry
+    fields:
+      activity: event
+      application: app_path
+      application_version: app_version
+      bundle_identifier: bundle_id
+      count: number_times
+      last_used_time: posix last_time
+      query: query
+- name: chrome_17_cookies
+  tables:
+    cookies: [creation_utc, expires_utc, has_expires, host_key, httponly, last_access_utc, name, path,
+      persistent, secure, value]
+    meta: []
+  queries:
+  - sql: SELECT creation_utc, host_key, name, value, path, expires_utc, secure, httponly, last_access_utc,
+      has_expires, persistent FROM cookies
+    data_type: chrome:cookie:entry
+    fields:
+      access_time: webkit last_access_utc
+      cookie_name: name
+      creation_time: webkit creation_utc
+      data: value
+      expiration_time: webkit expires_utc
+      hostname: host_key
+      httponly: bool httponly
+      path: path
+      persistent: bool persistent
+      query: query
+      secure: bool secure
+    hook: chrome_cookie
+- name: chrome_27_history
+  tables:
+    downloads: [danger_type, end_time, id, interrupt_reason, opened, received_bytes, start_time, state,
+      target_path, total_bytes]
+    downloads_url_chains: [id, url]
+    urls: [hidden, id, last_visit_time, title, typed_count, url, visit_count]
+    visits: [from_visit, id, transition, visit_time]
+  queries:
+  - sql: SELECT urls.id, urls.url, urls.title, urls.visit_count, urls.typed_count, urls.last_visit_time,
+      urls.hidden, visits.visit_time, visits.from_visit, visits.transition, visits.id AS visit_id FROM
+      urls, visits WHERE urls.id = visits.url
+    data_type: chrome:history:page_visited
+    fields:
+      last_visited_time: webkit visit_time
+      offset: id
+      query: query
+      title: title
+      typed_count: typed_count
+      url: url
+      url_hidden: bool hidden
+      visit_count: visit_count
+    hook: chrome_visit
+  - sql: SELECT downloads.id AS id, downloads.start_time,downloads.target_path, downloads_url_chains.url,
+      downloads.received_bytes, downloads.total_bytes, downloads.end_time, downloads.state, downloads.danger_type,
+      downloads.interrupt_reason, downloads.opened FROM downloads, downloads_url_chains WHERE downloads.id
+      = downloads_url_chains.id
+    data_type: chrome:history:file_downloaded
+    fields:
+      danger_type: danger_type
+      end_time: webkit end_time
+      full_path: target_path
+      interrupt_reason: interrupt_reason
+      offset: id
+      opened: opened
+      query: query
+      received_bytes: received_bytes
+      start_time: webkit start_time
+      state: state
+      total_bytes: total_bytes
+      url: url
+- name: chrome_66_cookies
+  tables:
+    cookies: [creation_utc, expires_utc, has_expires, host_key, is_httponly, is_persistent, is_secure,
+      last_access_utc, name, path, value]
+    meta: []
+  queries:
+  - sql: SELECT creation_utc, host_key, name, value, path, expires_utc, is_secure AS secure, is_httponly
+      AS httponly, last_access_utc, has_expires, is_persistent AS persistent FROM cookies
+    data_type: chrome:cookie:entry
+    fields:
+      access_time: webkit last_access_utc
+      cookie_name: name
+      creation_time: webkit creation_utc
+      data: value
+      expiration_time: webkit expires_utc
+      hostname: host_key
+      httponly: bool httponly
+      path: path
+      persistent: bool persistent
+      query: query
+      secure: bool secure
+    hook: chrome_cookie
+- name: chrome_8_history
+  tables:
+    downloads: [full_path, id, received_bytes, start_time, state, total_bytes, url]
+    urls: [hidden, id, last_visit_time, title, typed_count, url, visit_count]
+    visits: [from_visit, id, transition, visit_time]
+  queries:
+  - sql: SELECT urls.id, urls.url, urls.title, urls.visit_count, urls.typed_count, urls.last_visit_time,
+      urls.hidden, visits.visit_time, visits.from_visit, visits.transition, visits.id AS visit_id FROM
+      urls, visits WHERE urls.id = visits.url
+    data_type: chrome:history:page_visited
+    fields:
+      last_visited_time: webkit visit_time
+      offset: id
+      query: query
+      title: title
+      typed_count: typed_count
+      url: url
+      url_hidden: bool hidden
+      visit_count: visit_count
+    hook: chrome_visit
+  - sql: SELECT id, full_path, url, start_time, received_bytes, total_bytes, state FROM downloads
+    data_type: chrome:history:file_downloaded
+    fields:
+      full_path: full_path
+      offset: id
+      query: query
+      received_bytes: received_bytes
+      start_time: posix start_time
+      state: state
+      total_bytes: total_bytes
+      url: url
+- name: chrome_autofill
+  tables:
+    autofill: [count, date_created, date_last_used, name, value]
+  queries:
+  - sql: SELECT count, date_created, date_last_used, name, value FROM autofill
+    data_type: chrome:autofill:entry
+    fields:
+      creation_time: posix date_created
+      field_name: name
+      last_used_time: posix date_last_used
+      query: query
+      usage_count: count
+      value: value
+- name: chrome_extension_activity
+  tables:
+    activitylog_compressed: [action_type, api_name_x, arg_url_x, args_x, extension_id_x, other_x, page_title_x,
+      page_url_x, time]
+  queries:
+  - sql: SELECT action_type, activity_id, api_name, arg_url, args, extension_id, other, page_title, page_url,
+      time FROM activitylog_uncompressed
+    data_type: chrome:extension_activity:activity_log
+    fields:
+      action_type: action_type
+      activity_id: activity_id
+      api_name: api_name
+      arg_url: arg_url
+      args: args
+      extension_id: extension_id
+      other: other
+      page_title: page_title
+      page_url: page_url
+      query: query
+      recorded_time: webkit time
+- name: dropbox
+  tables:
+    sync_history: [direction, event_type, file_event_type, file_id, local_path, timestamp]
+  queries:
+  - sql: SELECT timestamp, event_type, file_event_type, direction, file_id, local_path FROM sync_history;
+    data_type: dropbox:sync_history:entry
+    fields:
+      direction: direction
+      event_type: event_type
+      file_event_type: file_event_type
+      file_identifier: file_id
+      local_path: local_path
+      recorded_time: posix timestamp
+- name: edge_load_statistics
+  tables:
+    load_statistics: [last_update, resource_hostname, resource_type, resource_url_hash, top_level_hostname]
+    meta: [key, value]
+    redirect_statistics: [destination_hostname, is_top_level_document, last_update, source_hostname]
+  queries:
+  - sql: SELECT top_level_hostname, resource_hostname, resource_type, last_update FROM load_statistics
+    data_type: edge:resources:load_statistics
+    fields:
+      last_update: webkit last_update
+      query: query
+      resource_hostname: resource_hostname
+      resource_type: resource_type
+      top_level_hostname: top_level_hostname
+- name: files_by_google
+  tables:
+    files_master_table: [file_date_modified_ms, file_name, is_hidden, media_type, mime_type, parent_folder_name,
+      root_path, root_relative_file_path, size, title, uri]
+  queries:
+  - sql: SELECT files_master_table.file_date_modified_ms,files_master_table.root_path,files_master_table.root_relative_file_path,files_master_table.file_name,
+      files_master_table.size,files_master_table.mime_type, files_master_table.media_type,files_master_table.uri,files_master_table.is_hidden,files_master_table.title,
+      files_master_table.parent_folder_name FROM files_master_table
+    data_type: android:files_by_google:record
+    fields:
+      file_size: size
+      filename: file_name
+      is_hidden: is_hidden
+      media_type: media_type
+      mime_type: mime_type
+      modification_time: posix_ms file_date_modified_ms
+      parent_folder: parent_folder_name
+      query: query
+      root_path: root_path
+      root_relative_path: root_relative_file_path
+      title: title
+      uri: uri
+- name: firefox_10_cookies
+  tables:
+    moz_cookies: [creationTime, expiry, host, id, isHttpOnly, isSecure, lastAccessed, name, path, value]
+  queries:
+  - sql: SELECT id, name, value, host, path, expiry, lastAccessed, creationTime, isSecure, isHttpOnly
+      FROM moz_cookies
+    data_type: firefox:cookie:entry
+    fields:
+      access_time: posix_us lastAccessed
+      cookie_name: name
+      creation_time: posix_us creationTime
+      data: value
+      expiration_time: posix expiry
+      hostname: host
+      httponly: bool isHttpOnly
+      offset: id
+      path: path
+      query: query
+    hook: firefox_cookie
+- name: firefox_118_downloads
+  tables:
+    moz_annos: [anno_attribute_id, content, dateAdded, expiration, flags, id, lastModified, place_id,
+      type]
+    moz_places: [id, last_visit_date, title, url]
+  queries:
+  - sql: SELECT annos1.content, annos2.flags, annos2.expiration, annos2.type, annos2.dateAdded, annos2.lastModified,
+      annos2.content as dest_fpath, places.url, places.title, places.last_visit_date FROM moz_annos annos1,
+      moz_annos annos2, moz_places places WHERE annos1.anno_attribute_id == (annos2.anno_attribute_id
+      + 1) AND annos1.place_id == annos2.place_id AND annos1.place_id == places.id
+    data_type: firefox:downloads:download
+    fields:
+      expiration: expiration
+      flags: flags
+      full_path: dest_fpath
+      name: title
+      query: query
+      start_time: posix_us dateAdded
+      url: url
+    hook: firefox_download
+- name: firefox_2_cookies
+  tables:
+    moz_cookies: [baseDomain, creationTime, expiry, host, id, isHttpOnly, isSecure, lastAccessed, name,
+      path, value]
+  queries:
+  - sql: SELECT id, baseDomain, name, value, host, path, expiry, lastAccessed, creationTime, isSecure,
+      isHttpOnly FROM moz_cookies
+    data_type: firefox:cookie:entry
+    fields:
+      access_time: posix_us lastAccessed
+      cookie_name: name
+      creation_time: posix_us creationTime
+      data: value
+      expiration_time: posix expiry
+      hostname: host
+      httponly: bool isHttpOnly
+      offset: id
+      path: path
+      query: query
+    hook: firefox_cookie
+- name: firefox_downloads
+  tables:
+    moz_downloads: [currBytes, endTime, id, maxBytes, mimeType, name, referrer, source, startTime, state,
+      target, tempPath]
+  queries:
+  - sql: SELECT moz_downloads.id, moz_downloads.name, moz_downloads.source, moz_downloads.target, moz_downloads.tempPath,
+      moz_downloads.startTime, moz_downloads.endTime, moz_downloads.state, moz_downloads.referrer, moz_downloads.currBytes,
+      moz_downloads.maxBytes, moz_downloads.mimeType FROM moz_downloads
+    data_type: firefox:downloads:download
+    fields:
+      end_time: posix_us endTime
+      full_path: target
+      mime_type: mimeType
+      name: name
+      offset: id
+      query: query
+      received_bytes: currBytes
+      referrer: referrer
+      start_time: posix_us startTime
+      temporary_location: tempPath
+      total_bytes: maxBytes
+      url: source
+- name: firefox_history
+  tables:
+    moz_bookmarks: [dateAdded, fk, id, lastModified, title, type]
+    moz_historyvisits: [from_visit, id, place_id, visit_date, visit_type]
+    moz_items_annos: [content, dateAdded, id, item_id, lastModified]
+    moz_places: [hidden, id, rev_host, title, typed, url, visit_count]
+  queries:
+  - sql: SELECT moz_historyvisits.id, moz_places.url, moz_places.title, moz_places.visit_count, moz_historyvisits.visit_date,
+      moz_historyvisits.from_visit, moz_places.rev_host, moz_places.hidden, moz_places.typed, moz_historyvisits.visit_type
+      FROM moz_places, moz_historyvisits WHERE moz_places.id = moz_historyvisits.place_id
+    data_type: firefox:places:page_visited
+    fields:
+      from_visit: from_visit
+      hidden: hidden
+      last_visited_time: posix_us visit_date
+      offset: id
+      query: query
+      title: title
+      typed: typed
+      url: url
+      visit_count: visit_count
+      visit_type: visit_type
+    hook: firefox_visit
+  - sql: SELECT moz_bookmarks.type, moz_bookmarks.title AS bookmark_title, moz_bookmarks.dateAdded, moz_bookmarks.lastModified,
+      moz_places.url, moz_places.title AS places_title, moz_places.rev_host, moz_places.visit_count, moz_bookmarks.id
+      FROM moz_places, moz_bookmarks WHERE moz_bookmarks.fk = moz_places.id AND moz_bookmarks.type <>
+      3
+    data_type: firefox:places:bookmark
+    fields:
+      added_time: posix_us dateAdded
+      bookmark_type: type
+      hostname: rev_host
+      modification_time: posix_us lastModified
+      offset: id
+      places_title: places_title
+      query: query
+      title: bookmark_title
+      url: url
+      visit_count: visit_count
+  - sql: SELECT moz_items_annos.content, moz_items_annos.dateAdded, moz_items_annos.lastModified, moz_bookmarks.title,
+      moz_places.url, moz_places.rev_host, moz_items_annos.id FROM moz_items_annos, moz_bookmarks, moz_places
+      WHERE moz_items_annos.item_id = moz_bookmarks.id AND moz_bookmarks.fk = moz_places.id
+    data_type: firefox:places:bookmark_annotation
+    fields:
+      added_time: posix_us dateAdded
+      content: content
+      modification_time: posix_us lastModified
+      offset: id
+      query: query
+      title: title
+      url: url
+  - sql: SELECT moz_bookmarks.id, moz_bookmarks.title,moz_bookmarks.dateAdded, moz_bookmarks.lastModified
+      FROM moz_bookmarks WHERE moz_bookmarks.type = 2
+    data_type: firefox:places:bookmark_folder
+    fields:
+      added_time: posix_us dateAdded
+      modification_time: posix_us lastModified
+      offset: id
+      query: query
+    hook: firefox_bookmark_folder
+- name: google_drive
+  tables:
+    cloud_entry: [checksum, created, doc_type, filename, modified, resource_id, shared, size, url]
+    cloud_relations: [child_resource_id, parent_resource_id]
+    local_entry: [checksum, filename, inode_number, modified, size]
+    local_relations: [child_inode_number, parent_inode_number]
+  queries:
+  - sql: SELECT cloud_entry.resource_id, cloud_entry.filename, cloud_entry.modified, cloud_entry.created,
+      cloud_entry.size, cloud_entry.doc_type, cloud_entry.shared, cloud_entry.checksum, cloud_entry.url,
+      cloud_relations.parent_resource_id FROM cloud_entry, cloud_relations WHERE cloud_relations.child_resource_id
+      = cloud_entry.resource_id AND cloud_entry.modified IS NOT NULL;
+    data_type: gdrive:snapshot:cloud_entry
+    fields:
+      creation_time: posix created
+      document_type: doc_type
+      modification_time: posix modified
+      query: query
+      shared: bool shared
+      size: size
+      url: url
+    hook: google_drive_cloud_entry
+  - sql: SELECT inode_number, filename, modified, checksum, size FROM local_entry WHERE modified IS NOT
+      NULL;
+    data_type: gdrive:snapshot:local_entry
+    fields:
+      modification_time: posix modified
+      query: query
+      size: size
+    hook: google_drive_local_entry
+- name: hangouts_messages
+  tables:
+    blocked_people: []
+    messages: [_id, author_chat_id, status, text, timestamp, type]
+    participants: [chat_id, full_name]
+  queries:
+  - sql: SELECT messages._id, participants.full_name, text, messages.timestamp,status, type FROM messages
+      INNER JOIN participants ON messages.author_chat_id=participants.chat_id;
+    data_type: android:messaging:hangouts
+    fields:
+      creation_time: posix_us timestamp
+      message_body: text
+      message_status: status
+      message_type: type
+      offset: _id
+      query: query
+      sender: full_name
+- name: imessage
+  tables:
+    _SqliteDatabaseProperties: [key, value]
+    attachment: [ROWID, filename]
+    handle: [ROWID, id]
+    message: [ROWID, date, handle_id, is_from_me, is_read, service, text]
+    message_attachment_join: [attachment_id, message_id]
+  queries:
+  - sql: SELECT message.date, message.ROWID, handle.id AS imessage_id, message.is_read AS read_receipt,
+      message.is_from_me AS message_type, message.service, attachment.filename AS attachment_location,
+      message.text FROM message JOIN handle ON handle.ROWID = message.handle_id LEFT OUTER JOIN message_attachment_join
+      AS maj ON message.ROWID = maj.message_id LEFT OUTER JOIN attachment ON maj.attachment_id = attachment.ROWID
+    data_type: imessage:event:chat
+    fields:
+      attachment_location: attachment_location
+      imessage_id: imessage_id
+      message_type: message_type
+      offset: ROWID
+      query: query
+      read_receipt: read_receipt
+      service: service
+      text: text
+    hook: imessage
+- name: instagram_ios
+  tables:
+    messages: [archive, message_id]
+    threads: [metadata, thread_id]
+  queries:
+  - sql: SELECT thread_id, metadata FROM threads
+    fields: {}
+    hook: instagram_thread
+  - sql: SELECT message_id, archive FROM messages
+    data_type: ios:instagram:message
+    fields:
+      query: query
+    hook: instagram_message
+- name: ios_accounts
+  tables:
+    ZACCOUNT: [ZACCOUNTTYPE, ZDATE, ZIDENTIFIER, ZOWNINGBUNDLEID, ZUSERNAME]
+    ZACCOUNTTYPE: [ZACCOUNTTYPEDESCRIPTION, Z_PK]
+  queries:
+  - sql: SELECT ZACCOUNT.ZDATE, ZACCOUNTTYPE.ZACCOUNTTYPEDESCRIPTION, ZACCOUNT.ZUSERNAME, ZACCOUNT.ZIDENTIFIER,
+      ZACCOUNT.ZOWNINGBUNDLEID FROM ZACCOUNT LEFT JOIN ZACCOUNTTYPE ON ZACCOUNT.ZACCOUNTTYPE = ZACCOUNTTYPE.Z_PK
+    data_type: ios:accounts:entry
+    fields:
+      account_type: ZACCOUNTTYPEDESCRIPTION
+      creation_time: cocoa ZDATE
+      identifier: ZIDENTIFIER
+      owning_bundle_identifier: ZOWNINGBUNDLEID
+      username: ZUSERNAME
+- name: ios_datausage
+  tables:
+    ZLIVEUSAGE: [ZHASPROCESS, ZKIND, ZMETADATA, ZTAG, ZTIMESTAMP, ZWIFIIN, ZWIFIOUT, ZWWANIN, ZWWANOUT,
+      Z_ENT, Z_OPT, Z_PK]
+    ZPROCESS: [ZBUNDLENAME, ZFIRSTTIMESTAMP, ZPROCNAME, ZTIMESTAMP, Z_ENT, Z_OPT, Z_PK]
+  queries:
+  - sql: SELECT ZLIVEUSAGE.ZTIMESTAMP, ZLIVEUSAGE.ZWIFIIN, ZLIVEUSAGE.ZWIFIOUT, ZLIVEUSAGE.ZWWANIN, ZLIVEUSAGE.ZWWANOUT,
+      ZPROCESS.ZBUNDLENAME, ZPROCESS.ZPROCNAME FROM ZLIVEUSAGE LEFT JOIN ZPROCESS ON ZPROCESS.Z_PK = ZLIVEUSAGE.ZHASPROCESS
+    data_type: ios:datausage:event
+    fields:
+      bundle_identifier: ZBUNDLENAME
+      process_name: ZPROCNAME
+      start_time: cocoa ZTIMESTAMP
+      wifi_in: int ZWIFIIN
+      wifi_out: int ZWIFIOUT
+      wireless_wan_in: int ZWWANIN
+      wireless_wan_out: int ZWWANOUT
+- name: ios_health
+  tables:
+    ACHAchievementsPlugin_earned_instances: [created_date, creator_device, earned_date, sync_provenance,
+      template_unique_name, value_canonical_unit, value_in_canonical_unit]
+    data_provenances: [ROWID, device_id, source_id, source_version, tz_name]
+    metadata_keys: [ROWID, key]
+    metadata_values: [key_id, numerical_value, object_id]
+    objects: [creation_date, data_id, provenance, type]
+    quantity_samples: [data_id, quantity]
+    samples: [data_id, data_type, end_date, start_date]
+    source_devices: [ROWID, creation_date, firmware, hardware, localIdentifier, manufacturer, model, name,
+      software, sync_provenance]
+    sources: [ROWID, name, product_type, source_options]
+    workouts: [activity_type, duration, goal, goal_type, total_basal_energy_burned, total_distance, total_energy_burned,
+      total_flights_climbed, total_w_steps]
+  queries:
+  - sql: SELECT template_unique_name, created_date, earned_date, value_in_canonical_unit, value_canonical_unit,
+      creator_device, sync_provenance FROM ACHAchievementsPlugin_earned_instances
+    data_type: ios:health:achievement
+    fields:
+      creation_time: cocoa created_date
+      creator_device: creator_device
+      earned_date: earned_date
+      synchronization_provenance: sync_provenance
+      template_unique_name: template_unique_name
+      value_canonical_unit: value_canonical_unit
+      value_in_canonical_unit: value_in_canonical_unit
+  - sql: SELECT data_provenances.origin_product_type AS origin_product_type, data_provenances.source_version
+      AS software_version, data_provenances.tz_name AS tz_name, category_samples.value AS category_value,
+      objects.creation_date AS creation_date, objects.type AS object_type, quantity_samples.quantity as
+      quantity, samples.data_id AS sample_data_identifier, samples.data_type AS sample_type, samples.end_date
+      AS end_date, samples.start_date AS start_date, source_devices.hardware AS device_hardware, source_devices.localIdentifier
+      AS device_local_identifier, source_devices.manufacturer AS device_manufacturer, source_devices.model
+      AS device_model, source_devices.name AS device_name, sources.name AS source_name, sources.product_type
+      AS source_product_type, sources.source_options AS source_options FROM samples LEFT JOIN category_samples
+      ON samples.data_id = category_samples.data_id LEFT JOIN objects ON objects.data_id = samples.data_id
+      LEFT JOIN quantity_samples ON quantity_samples.data_id = samples.data_id LEFT JOIN data_provenances
+      ON data_provenances.ROWID = objects.provenance LEFT JOIN source_devices ON source_devices.ROWID
+      = data_provenances.device_id LEFT JOIN sources ON sources.ROWID = data_provenances.source_id
+    fields: {}
+    hook: ios_health_sample
+  - sql: SELECT creation_date, firmware, hardware, localIdentifier, manufacturer, model, name, software,
+      sync_provenance FROM source_devices
+    data_type: ios:health:source_devices
+    fields:
+      added_time: cocoa creation_date
+      device_name: non_empty name
+      firmware: non_empty firmware
+      hardware: non_empty hardware
+      local_identifier: non_empty localIdentifier
+      manufacturer: manufacturer
+      model: model
+      software: non_empty software
+      synchronization_provenance: sync_provenance
+    hook: ios_health_source_device
+  - sql: SELECT samples.start_date AS start_date, samples.end_date AS end_date, workouts.activity_type
+      AS activity_type, workouts.duration AS duration, workouts.total_distance AS total_distance, workouts.total_energy_burned
+      AS total_energy_burned, workouts.total_basal_energy_burned AS total_basal_energy_burned, workouts.goal_type
+      AS goal_type, workouts.goal AS goal, workouts.total_flights_climbed AS total_flights_climbed, workouts.total_w_steps
+      AS total_w_steps FROM workouts LEFT JOIN samples ON samples.data_id = workouts.data_id
+    data_type: ios:health:workouts
+    fields:
+      activity_type: activity_type
+      duration: duration
+      end_time: cocoa end_date
+      goal: goal
+      goal_type: goal_type
+      start_time: cocoa start_date
+      total_basal_energy_burned: total_basal_energy_burned
+      total_distance: total_distance
+      total_energy_burned: total_energy_burned
+      total_flights_climbed: total_flights_climbed
+      total_weekly_steps: total_w_steps
+- name: ios_imohdchat_message
+  tables:
+    ZIMOCHATMSG: [ZALIAS, ZISSENT, ZTEXT, ZTS, Z_PK]
+  queries:
+  - sql: SELECT ZTS, ZALIAS, ZTEXT, ZISSENT FROM ZIMOCHATMSG
+    data_type: ios:imohdchat:message
+    fields:
+      alias: ZALIAS
+      query: query
+      recorded_time: posix_ns ZTS
+      status: ZISSENT
+      text: ZTEXT
+- name: ios_netusage
+  tables:
+    ZLIVEROUTEPERF: [ZBYTESIN, ZBYTESOUT, ZHASNETWORKATTACHMENT, ZKIND, ZTIMESTAMP]
+    ZLIVEUSAGE: [ZHASPROCESS, ZTIMESTAMP, ZWIFIIN, ZWIFIOUT, ZWIREDIN, ZWIREDOUT, ZWWANIN, ZWWANOUT]
+    ZNETWORKATTACHMENT: [ZIDENTIFIER, ZNETSIGNATURE, Z_PK]
+    ZPROCESS: [ZPROCNAME, Z_PK]
+  queries:
+  - sql: "\n       SELECT \n         ZLIVEROUTEPERF.ZTIMESTAMP, \n         ZLIVEROUTEPERF.ZKIND, \n  \
+      \       ZLIVEROUTEPERF.ZBYTESIN, \n         ZLIVEROUTEPERF.ZBYTESOUT, \n         ZNETWORKATTACHMENT.ZIDENTIFIER,\
+      \ \n         HEX(ZNETWORKATTACHMENT.ZNETSIGNATURE) as ZNETSIGNATURE\n       FROM ZLIVEROUTEPERF\n\
+      \       LEFT JOIN ZNETWORKATTACHMENT \n       ON ZLIVEROUTEPERF.ZHASNETWORKATTACHMENT = ZNETWORKATTACHMENT.Z_PK"
+    data_type: ios:netusage:route
+    fields:
+      bytes_in: int ZBYTESIN
+      bytes_out: int ZBYTESOUT
+      network_identifier: ZIDENTIFIER
+      network_signature: ZNETSIGNATURE
+      network_type: ZKIND
+      start_time: cocoa ZTIMESTAMP
+  - sql: "\n         SELECT\n           ZLIVEUSAGE.ZTIMESTAMP,\n           ZPROCESS.ZPROCNAME,\n     \
+      \      ZLIVEUSAGE.ZWIFIIN,\n           ZLIVEUSAGE.ZWIFIOUT,\n           ZLIVEUSAGE.ZWWANIN,\n  \
+      \         ZLIVEUSAGE.ZWWANOUT,\n           ZLIVEUSAGE.ZWIREDIN,\n           ZLIVEUSAGE.ZWIREDOUT\n\
+      \         FROM ZLIVEUSAGE \n         LEFT JOIN ZPROCESS \n         ON ZPROCESS.Z_PK = ZLIVEUSAGE.ZHASPROCESS"
+    data_type: ios:netusage:process
+    fields:
+      process_name: ZPROCNAME
+      start_time: cocoa ZTIMESTAMP
+      wifi_in: int ZWIFIIN
+      wifi_out: int ZWIFIOUT
+      wired_in: int ZWIREDIN
+      wired_out: int ZWIREDOUT
+      wireless_wan_in: int ZWWANIN
+      wireless_wan_out: int ZWWANOUT
+- name: ios_notes
+  tables:
+    ZICCLOUDSYNCINGOBJECT: [ZCREATIONDATE3, ZMODIFICATIONDATE1, ZSNIPPET, ZTITLE1]
+  queries:
+  - sql: SELECT ZCREATIONDATE3, ZMODIFICATIONDATE1, ZSNIPPET, ZTITLE1 FROM ZICCLOUDSYNCINGOBJECT
+    data_type: ios:notes:note
+    fields:
+      creation_time: cocoa ZCREATIONDATE3
+      modification_time: cocoa ZMODIFICATIONDATE1
+      snippet: ZSNIPPET
+      title: ZTITLE1
+- name: ios_powerlog
+  tables:
+    PLAppTimeService_Aggregate_AppRunTime: [BackgroundTime, BundleID, ScreenOnTime, timestamp]
+  queries:
+  - sql: SELECT timestamp, BackgroundTime, ScreenOnTime, BundleID FROM PLAppTimeService_Aggregate_AppRunTime
+    data_type: ios:powerlog:application_usage
+    fields:
+      background_time: BackgroundTime
+      bundle_identifier: BundleID
+      screen_on_time: ScreenOnTime
+      start_time: posix timestamp
+- name: ios_screentime
+  tables:
+    ZCOREDEVICE: [ZIDENTIFIER, ZNAME, Z_PK]
+    ZCOREUSER: [ZFAMILYNAME, ZGIVENNAME, Z_PK]
+    ZUSAGE: [ZDEVICE, ZUSER, Z_PK]
+    ZUSAGEBLOCK: [ZSTARTDATE, ZUSAGE, Z_PK]
+    ZUSAGECATEGORY: [ZBLOCK, Z_PK]
+    ZUSAGETIMEDITEM: [ZBUNDLEIDENTIFIER, ZCATEGORY, ZDOMAIN, ZTOTALTIMEINSECONDS]
+  queries:
+  - sql: "\n      SELECT ZUSAGETIMEDITEM.ZTOTALTIMEINSECONDS,\n        ZUSAGETIMEDITEM.ZBUNDLEIDENTIFIER,\n\
+      \        ZUSAGETIMEDITEM.ZDOMAIN,\n        ZUSAGEBLOCK.ZSTARTDATE,\n        ZCOREDEVICE.ZIDENTIFIER,\n\
+      \        ZCOREDEVICE.ZNAME,\n        ZCOREUSER.ZFAMILYNAME,\n        ZCOREUSER.ZGIVENNAME\n    \
+      \  FROM ZUSAGETIMEDITEM\n      LEFT JOIN ZUSAGECATEGORY\n        ON ZUSAGETIMEDITEM.ZCATEGORY =\
+      \ ZUSAGECATEGORY.Z_PK\n      LEFT JOIN ZUSAGEBLOCK ON ZUSAGECATEGORY.ZBLOCK = ZUSAGEBLOCK.Z_PK\n\
+      \      LEFT JOIN ZUSAGE ON ZUSAGEBLOCK.ZUSAGE = ZUSAGE.Z_PK\n      LEFT JOIN ZCOREDEVICE ON ZUSAGE.ZDEVICE\
+      \ = ZCOREDEVICE.Z_PK\n      LEFT JOIN ZCOREUSER ON ZUSAGE.ZUSER = ZCOREUSER.Z_PK\n      "
+    data_type: ios:screentime:event
+    fields:
+      bundle_identifier: ZBUNDLEIDENTIFIER
+      device_identifier: ZIDENTIFIER
+      device_name: ZNAME
+      domain: ZDOMAIN
+      start_time: cocoa ZSTARTDATE
+      total_time: ZTOTALTIMEINSECONDS
+      user_family_name: ZFAMILYNAME
+      user_given_name: ZGIVENNAME
+- name: kik_ios
+  tables:
+    ZKIKMESSAGE: [ZBODY, ZRECEIVEDTIMESTAMP, ZSTATE, ZTYPE, ZUSER, Z_PK]
+    ZKIKUSER: [ZDISPLAYNAME, ZEXTRA, ZUSERNAME]
+  queries:
+  - sql: SELECT a.Z_PK AS id, b.ZUSERNAME, b.ZDISPLAYNAME,a.ZRECEIVEDTIMESTAMP, a.ZSTATE, a.ZTYPE, a.ZBODY
+      FROM ZKIKMESSAGE a JOIN ZKIKUSER b ON b.ZEXTRA = a.ZUSER
+    data_type: ios:kik:messaging
+    fields:
+      application_display_name: ZDISPLAYNAME
+      message_body: ZBODY
+      message_status: ZSTATE
+      message_type: ZTYPE
+      offset: id
+      query: query
+      received_time: cocoa ZRECEIVEDTIMESTAMP
+      username: ZUSERNAME
+- name: kodi
+  tables:
+    files: [idFile, lastPlayed, playCount, strFilename]
+  queries:
+  - sql: SELECT idFile, strFilename, playCount, lastPlayed FROM files
+    data_type: kodi:videos:viewing
+    fields:
+      filename: strFilename
+      last_played_time: date_string lastPlayed
+      play_count: playCount
+      query: query
+- name: ls_quarantine
+  tables:
+    LSQuarantineEvent: [LSQuarantineAgentName, LSQuarantineDataURLString, LSQuarantineOriginURLString,
+      LSQuarantineTimeStamp]
+  queries:
+  - sql: SELECT LSQuarantineTimeStamp AS Time, LSQuarantineAgentName AS Agent, LSQuarantineOriginURLString
+      AS URL, LSQuarantineDataURLString AS Data FROM LSQuarantineEvent
+    data_type: macos:lsquarantine:entry
+    fields:
+      agent: Agent
+      data: Data
+      downloaded_time: cocoa Time
+      query: query
+      url: URL
+- name: mac_document_versions
+  tables:
+    files: [file_last_seen, file_name, file_path, file_storage_id]
+    generations: [generation_add_time, generation_path, generation_storage_id]
+  queries:
+  - sql: SELECT f.file_name AS name, f.file_path AS path, f.file_last_seen AS last_time, g.generation_path
+      AS version_path, g.generation_add_time AS version_time FROM files f, generations g WHERE f.file_storage_id
+      = g.generation_storage_id;
+    data_type: macos:document_versions:file
+    fields:
+      creation_time: posix version_time
+      last_seen_time: posix last_time
+      name: name
+      path: path
+      query: query
+      version_path: version_path
+    hook: mac_document_version
+- name: mac_knowledgec
+  tables:
+    ZOBJECT: [ZCREATIONDATE, ZENDDATE, ZSTARTDATE, ZSTREAMNAME, ZVALUESTRING]
+    ZSTRUCTUREDMETADATA: [Z_DKSAFARIHISTORYMETADATAKEY__TITLE]
+  queries:
+  - sql: SELECT ZOBJECT.ZCREATIONDATE AS 'entry_creation', ZOBJECT.ZSTARTDATE AS 'start', ZOBJECT.ZENDDATE
+      AS 'end', ZOBJECT.ZSTREAMNAME AS 'action', ZOBJECT.ZVALUESTRING AS 'zvaluestring', ZSTRUCTUREDMETADATA.Z_DKSAFARIHISTORYMETADATAKEY__TITLE
+      AS 'title' FROM ZOBJECT LEFT JOIN ZSTRUCTUREDMETADATA ON ZOBJECT.ZSTRUCTUREDMETADATA = ZSTRUCTUREDMETADATA.Z_PK
+    fields:
+      creation_time: cocoa entry_creation
+    hook: mac_knowledgec
+- name: mac_notes
+  tables:
+    ZNOTE: [ZDATECREATED, ZDATEEDITED, ZTITLE]
+    ZNOTEBODY: [ZHTMLSTRING]
+  queries:
+  - sql: SELECT ZNOTEBODY.ZHTMLSTRING AS zhtmlstring, ZNOTE.ZDATECREATED AS timestamp, ZNOTE.ZDATEEDITED
+      AS last_modified_time, ZNOTE.ZTITLE as title FROM ZNOTEBODY, ZNOTE WHERE ZNOTEBODY.Z_PK = ZNOTE.Z_PK
+    data_type: macos:notes:entry
+    fields:
+      creation_time: cocoa timestamp
+      modification_time: cocoa last_modified_time
+      title: title
+    hook: mac_note
+- name: mac_notificationcenter
+  tables:
+    app: [app_id, identifier]
+    record: [app_id, data, delivered_date, presented]
+  queries:
+  - sql: SELECT a.identifier AS bundle_name, r.data AS dataBlob, r.delivered_date AS timestamp,r.presented
+      AS presented FROM app a, record r WHERE a.app_id = r.app_id
+    data_type: macos:notification_center:entry
+    fields:
+      bundle_name: bundle_name
+      creation_time: cocoa timestamp
+      presented: presented
+    hook: mac_notification
+- name: mackeeper_cache
+  tables:
+    cfurl_cache_blob_data: []
+    cfurl_cache_receiver_data: [entry_ID, receiver_data]
+    cfurl_cache_response: [entry_ID, request_key, time_stamp]
+  queries:
+  - sql: SELECT d.entry_ID AS id, d.receiver_data AS data, r.request_key, r.time_stamp AS time_string
+      FROM cfurl_cache_receiver_data d, cfurl_cache_response r WHERE r.entry_ID = d.entry_ID
+    data_type: mackeeper:cache
+    fields:
+      offset: id
+      query: query
+      url: request_key
+    hook: mackeeper
+- name: macostcc
+  tables:
+    access: [allowed, client, last_modified, prompt_count, service]
+    access_overrides: []
+    active_policy: []
+    admin: []
+    expired: []
+    policies: []
+  queries:
+  - sql: SELECT service, client, allowed, prompt_count, last_modified FROM access;
+    data_type: macos:tcc_entry
+    fields:
+      allowed: allowed
+      client: client
+      modification_time: posix last_modified
+      prompt_count: prompt_count
+      query: query
+      service: service
+- name: safari_historydb
+  tables:
+    history_items: [id, url, visit_count]
+    history_visits: [history_item, http_non_get, id, redirect_destination, redirect_source, title, visit_time]
+  queries:
+  - sql: SELECT history_items.id, history_items.url, history_items.visit_count, history_visits.id AS visit_id,
+      history_visits.history_item,history_visits.visit_time, history_visits.redirect_destination, history_visits.title,
+      history_visits.http_non_get, history_visits.redirect_source FROM history_items, history_visits WHERE
+      history_items.id = history_visits.history_item
+    data_type: safari:history:visit_sqlite
+    fields:
+      last_visited_time: cocoa visit_time
+      offset: id
+      query: query
+      title: non_empty title
+      url: url
+      visit_count: visit_count
+      was_http_non_get: bool http_non_get
+- name: skype
+  tables:
+    Accounts: [authreq_timestamp, country, emails, fullname, given_displayname, id, lastonline_timestamp,
+      mood_timestamp, profile_timestamp, sent_authrequest_time]
+    CallMembers: [call_db_id, call_duration, guid, start_timestamp, videostatus]
+    Calls: [begin_timestamp, id, is_incoming]
+    Chats: [dialog_partner, friendlyname, id, name, participants]
+    Messages: [author, body_xml, chatname, from_dispname, timestamp]
+    SMSes: [body, id, target_numbers, timestamp]
+    Transfers: [accepttime, filename, filepath, filesize, finishtime, id, offer_send_list, parent_id,
+      partner_dispname, partner_handle, pk_id, starttime, status]
+  queries:
+  - sql: SELECT c.id, c.participants, c.friendlyname AS title, m.author AS author, m.from_dispname AS
+      from_displayname, m.body_xml, m.timestamp, c.dialog_partner FROM Chats c, Messages m WHERE c.name
+      = m.chatname
+    data_type: skype:event:chat
+    fields:
+      query: query
+      recorded_time: posix_non_zero timestamp
+      text: body_xml
+      title: title
+    hook: skype_chat
+  - sql: SELECT id, fullname, given_displayname, emails, country, profile_timestamp, authreq_timestamp,
+      lastonline_timestamp, mood_timestamp, sent_authrequest_time, lastused_timestamp FROM Accounts
+    data_type: skype:event:account
+    fields:
+      account_display_name: given_displayname
+      authentication_request_sent_time: posix_non_zero sent_authrequest_time
+      authentication_request_time: posix_non_zero authreq_timestamp
+      country: country
+      email: emails
+      fullname: fullname
+      last_online_time: posix_non_zero lastonline_timestamp
+      last_used_time: posix_non_zero lastused_timestamp
+      mood_change_time: posix_non_zero mood_timestamp
+      offset: id
+      profile_change_time: posix_non_zero profile_timestamp
+      query: query
+  - sql: SELECT id, target_numbers AS dstnum_sms, timestamp AS time_sms, body AS msg_sms FROM SMSes
+    data_type: skype:event:sms
+    fields:
+      number: dstnum_sms
+      query: query
+      recorded_time: posix_non_zero time_sms
+      text: msg_sms
+    hook: skype_sms
+  - sql: SELECT id, partner_handle, partner_dispname, offer_send_list, starttime, accepttime, finishtime,
+      filepath, filename, filesize, status, parent_id, pk_id FROM Transfers
+    data_type: skype:event:transferfile
+    fields:
+      accept_time: posix_non_zero accepttime
+      end_time: posix_non_zero finishtime
+      offset: id
+      query: query
+      start_time: posix_non_zero starttime
+      transfer_status: status
+      transferred_file_path: filepath
+      transferred_file_size: filesize
+      transferred_filename: filename
+    hook: skype_file_transfer
+  - sql: SELECT c.id, cm.guid, c.is_incoming, cm.call_db_id, cm.videostatus, c.begin_timestamp AS try_call,
+      cm.start_timestamp AS accept_call, cm.call_duration FROM Calls c, CallMembers cm WHERE c.id = cm.call_db_id;
+    data_type: skype:event:call
+    fields:
+      attempt_time: posix_non_zero try_call
+      duration: call_duration
+      offset: id
+      query: query
+      start_time: posix_non_zero accept_call
+    hook: skype_call
+- name: tango_android_profile
+  tables:
+    profiletable: [itemBirthday, itemDistance, itemFirstName, itemFriendRequestMessage, itemFriendRequestTime,
+      itemFriendRequestType, itemGender, itemIsFriend, itemLastActiveTime, itemLastLocalAccessTime, itemLastName,
+      itemStatus]
+  queries:
+  - sql: SELECT itemLastActiveTime AS last_active_time, itemLastLocalAccessTime AS last_access_time, itemFriendRequestTime
+      AS friend_request_time, itemFirstName AS first_name, itemLastName AS last_name, itemBirthday AS
+      birthday, itemGender AS gender, itemStatus AS status, itemDistance AS distance, itemIsFriend AS
+      friend, itemFriendRequestType AS friend_request_type, itemFriendRequestMessage AS friend_request_message
+      FROM profiletable
+    data_type: android:tango:contact
+    fields:
+      access_time: java last_access_time
+      birthday: birthday
+      distance: distance
+      friend_request_time: java friend_request_time
+      friend_request_type: friend_request_type
+      gender: gender
+      is_friend: bool friend
+      last_active_time: java last_active_time
+    hook: tango_contact
+- name: tango_android_tc
+  tables:
+    conversations: [conv_id, payload]
+    likes: [msg_id]
+    messages: [create_time, direction, msg_id, payload, send_time]
+  queries:
+  - sql: SELECT conversations.conv_id AS conv_id, conversations.payload AS payload FROM conversations
+    data_type: android:tango:conversation
+    fields:
+      conversation_identifier: conv_id
+  - sql: SELECT messages.create_time AS create_time, messages.send_time AS send_time, messages.msg_id
+      AS msg_id, messages.payload AS payload, messages.direction AS direction FROM messages LEFT JOIN
+      likes ON messages.msg_id = likes.msg_id
+    data_type: android:tango:message
+    fields:
+      creation_time: java create_time
+      direction: direction
+      message_identifier: msg_id
+      sent_time: java send_time
+- name: twitter_android
+  tables:
+    search_queries: [name, query, time]
+    statuses: [_id, author_id, content, created, favorited, retweeted]
+    users: [_id, description, followers, friends, friendship_time, image_url, location, name, profile_created,
+      statuses, updated, user_id, username, web_url]
+  queries:
+  - sql: SELECT name, query, time FROM search_queries
+    data_type: android:twitter:search
+    fields:
+      creation_time: java time
+      name: name
+      query: query
+      search_query: query
+  - sql: SELECT statuses._id AS _id, statuses.author_id AS author_id, users.username AS username, statuses.content
+      AS content, statuses.created AS time, statuses.favorited AS favorited, statuses.retweeted AS retweeted
+      FROM statuses LEFT JOIN users ON statuses.author_id = users.user_id
+    data_type: android:twitter:status
+    fields:
+      author_identifier: author_id
+      content: content
+      creation_time: java time
+      favorited: favorited
+      identifier: _id
+      query: query
+      retweeted: retweeted
+      username: username
+  - sql: SELECT _id, user_id, username, name, profile_created, description, web_url, location, followers,
+      friends, statuses, image_url, updated, friendship_time FROM users
+    data_type: android:twitter:contact
+    fields:
+      creation_time: java profile_created
+      description: description
+      followers: followers
+      friends: friends
+      friendship_time: java friendship_time
+      identifier: _id
+      image_url: image_url
+      location: location
+      modification_time: java updated
+      name: name
+      query: query
+      statuses: statuses
+      user_identifier: user_id
+      username: username
+      web_url: web_url
+- name: twitter_ios
+  tables:
+    Statuses: [date, favoriteCount, favorited, retweetCount, text, updatedAt, userId]
+    Users: [createdDate, description, followersCount, following, followingCount, id, location, name, profileImageUrl,
+      screenName, updatedAt, url]
+  queries:
+  - sql: SELECT createdDate, updatedAt, screenName, name, profileImageUrl,location, description, url,
+      following, followersCount, followingCount FROM Users
+    data_type: ios:twitter:contact
+    fields:
+      creation_time: posix_truncated createdDate
+      description: description
+      followers_count: followersCount
+      following: following
+      following_count: followingCount
+      location: location
+      modification_time: posix_truncated updatedAt
+      name: name
+      profile_url: profileImageUrl
+      query: query
+      screen_name: screenName
+      url: url
+  - sql: SELECT Statuses.date AS date, Statuses.text AS text, Statuses.userId AS user_id, Users.name AS
+      name, Statuses.retweetCount AS retweetCount, Statuses.favoriteCount AS favoriteCount, Statuses.favorited
+      AS favorited, Statuses.updatedAt AS updatedAt FROM Statuses LEFT join Users ON Statuses.userId =
+      Users.id
+    data_type: ios:twitter:status
+    fields:
+      creation_time: posix_truncated date
+      favorite_count: favoriteCount
+      favorited: favorited
+      modification_time: posix_truncated updatedAt
+      name: name
+      query: query
+      retweet_count: retweetCount
+      text: text
+      user_identifier: user_id
+- name: windows_eventtranscript
+  tables:
+    events_persisted: [compressed_payload_size, event_keywords, friendly_logging_binary_name, full_event_name,
+      full_event_name_hash, is_core, logging_binary_name, payload, producer_id, provider_group_id, sid,
+      timestamp]
+  queries:
+  - sql: SELECT events_persisted.sid,events_persisted.timestamp,events_persisted.payload,events_persisted.full_event_name,events_persisted.full_event_name_hash,events_persisted.event_keywords,events_persisted.is_core,events_persisted.provider_group_id,events_persisted.logging_binary_name,events_persisted.friendly_logging_binary_name,events_persisted.compressed_payload_size,events_persisted.producer_id
+      from events_persisted
+    data_type: windows:diagnosis:eventtranscript
+    fields:
+      compressed_payload_size: compressed_payload_size
+      event_keywords: event_keywords
+      event_name: full_event_name
+      event_name_hash: full_event_name_hash
+      friendly_logging_binary_name: friendly_logging_binary_name
+      is_core: is_core
+      logging_binary_name: logging_binary_name
+      producer_identifier: producer_id
+      provider_group_identifier: provider_group_id
+      recorded_time: filetime timestamp
+      user_identifier: non_empty sid
+    hook: windows_event_transcript
+- name: windows_push_notification
+  tables:
+    Metadata: [Key, Value]
+    Notification: [ActivityId, ArrivalTime, BootId, DataVersion, ExpiresOnReboot, ExpiryTime, Group, HandlerId,
+      Id, Order, Payload, PayloadType, Tag, Type]
+    NotificationHandler: [ContainerSid, CreatedTime, HandlerType, ModifiedTime, ParentId, PrimaryId, RecordId,
+      SystemDataPropertySet, WNFEventName, WNSId]
+  queries:
+  - sql: SELECT RecordId, PrimaryId, WNSId, HandlerType, WNFEventName, SystemDataPropertySet, CreatedTime,
+      ModifiedTime, ParentId, ContainerSid FROM NotificationHandler
+    data_type: windows:push_notification:notification_handler
+    fields:
+      creation_time: date_string CreatedTime
+      handler_type: HandlerType
+      identifier: PrimaryId
+      modification_time: date_string ModifiedTime
+      service_identifier: WNSId
+  - sql: SELECT "Order", Id, ActivityId, Type, Payload, Tag, "Group", ExpiryTime, ArrivalTime, DataVersion,
+      PayloadType, BootId, ExpiresOnReboot, PrimaryId FROM Notification, NotificationHandler WHERE Notification.HandlerId
+      == NotificationHandler.RecordId
+    data_type: windows:push_notification:notification
+    fields:
+      arrival_time: filetime ArrivalTime
+      boot_time: filetime BootId
+      expiration_time: filetime ExpiryTime
+      handler_identifier: PrimaryId
+      notification_type: Type
+    hook: windows_notification
+- name: windows_timeline
+  tables:
+    Activity: [AppId, Id, Payload, StartTime]
+    Activity_PackageId: [ActivityId, PackageName]
+  queries:
+  - sql: SELECT StartTime, Payload, PackageName FROM Activity INNER JOIN Activity_PackageId ON Activity.Id
+      = Activity_PackageId.ActivityId WHERE instr(Payload, "UserEngaged") > 0 AND Platform = "packageid"
+    data_type: windows:timeline:user_engaged
+    fields:
+      package_identifier: PackageName
+      start_time: posix StartTime
+    hook: windows_timeline_user_engaged
+  - sql: SELECT StartTime, Payload, AppId FROM Activity WHERE instr(Payload, "UserEngaged") = 0
+    data_type: windows:timeline:generic
+    fields:
+      start_time: posix StartTime
+    hook: windows_timeline_generic
+- name: zeitgeist
+  tables:
+    actor: []
+    event: [id, subj_id, timestamp]
+    uri: [id]
+  queries:
+  - sql: SELECT id, timestamp, subj_uri FROM event_view
+    data_type: zeitgeist:activity
+    fields:
+      offset: id
+      query: query
+      recorded_time: java timestamp
+      subject_uri: subj_uri

@@ -6,6 +6,7 @@ use crate::engine::{Ctx, ParserFilter, Result};
 use crate::value::EventData;
 use crate::vfs::Entry;
 
+pub mod cookies;
 pub mod esedb;
 pub mod filestat;
 pub mod lnk;
@@ -15,6 +16,8 @@ pub mod olecf;
 pub mod pe;
 pub mod prefetch;
 pub mod shell_items;
+pub mod sqlite;
+pub mod sqlite_hooks;
 pub mod windows_metadata;
 pub mod winevt;
 pub mod winevtx;
@@ -58,6 +61,7 @@ pub fn all(filter: &ParserFilter) -> Vec<Parser> {
         ),
         signed("pe", &[(0, b"MZ")], pe::parse),
         signed("prefetch", &[(4, b"SCCA"), (0, b"MAM\x04")], prefetch::parse),
+        signed("sqlite", &[(0, b"SQLite format 3")], sqlite::parse),
         signed("winevt", &[(4, b"LfLe")], winevt::parse),
         signed("winevtx", &[(0, b"ElfFile\0")], winevtx::parse),
         signed("winreg", &[(0, b"regf")], winreg::parse),
