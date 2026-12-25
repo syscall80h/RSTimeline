@@ -150,3 +150,12 @@ pub fn sid(d: &[u8]) -> Option<String> {
     }
     Some(out)
 }
+
+/// Formats an IPv6 address like Python: without a special notation for mapped IPv4 addresses.
+pub fn ipv6(address: &[u8; 16]) -> String {
+    let address = std::net::Ipv6Addr::from(*address);
+    match address.segments() {
+        [0, 0, 0, 0, 0, 0xffff, high, low] => format!("::ffff:{:x}:{:x}", high, low),
+        _ => address.to_string(),
+    }
+}

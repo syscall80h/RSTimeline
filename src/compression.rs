@@ -135,3 +135,62 @@ pub fn lzxpress_huffman(data: &[u8], size: usize) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+
+/// Decompresses plain LZXPRESS ([MS-XCA] 2.3).
+pub fn lzxpress(data: &[u8], size: usize) -> Option<Vec<u8>> {
+    use crate::bytes::Bytes;
+    let mut out: Vec<u8> = Vec::with_capacity(size.min(MAXIMUM_SIZE as usize));
+    let mut position = 0;
+    let mut half_byte = None;
+    'flags: while position < data.len() {
+        let flags = data.u32(position).ok()?;
+        position += 4;
+        for bit in (0..32).rev() {
+            if out.len() >= size || position >= data.len() {
+                break 'flags;
+            }
+            if flags >> bit & 1 == 0 {
+                out.push(data[position]);
+                position += 1;
+                continue;
+            }
+            let token = data.u16(position).ok()? as usize;
+            position += 2;
+            let distance = (token >> 3) + 1;
+            let mut count = token & 7;
+            if count == 7 {
+                count = match half_byte.take() {
+                    Some(offset) => (data[offset] >> 4) as usize,
+                    None => {
+                        half_byte = Some(position);
+                        position += 1;
+                        (data.byte(position - 1).ok()? & 15) as usize
+                    }
+                };
+                if count == 15 {
+                    count = data.byte(position).ok()? as usize;
+                    position += 1;
+                    if count == 255 {
+                        count = data.u16(position).ok()? as usize;
+                        position += 2;
+                        if count == 0 {
+                            count = data.u32(position).ok()? as usize;
+                            position += 4;
+                        }
+                        count = count.checked_sub(22)?;
+                    }
+                    count += 15;
+                }
+                count += 7;
+            }
+            count += 3;
+            if distance > out.len() || out.len() + count > size {
+                return None;
+            }
+            for _ in 0..count {
+                out.push(out[out.len() - distance]);
+            }
+        }
+    }
+    Some(out)
+}

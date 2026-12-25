@@ -6,6 +6,7 @@ mod cfb;
 mod compression;
 mod datetime;
 mod engine;
+mod ese;
 mod formatters;
 mod msie_zones;
 mod ntfs;

@@ -6,6 +6,7 @@ use crate::engine::{Ctx, ParserFilter, Result};
 use crate::value::EventData;
 use crate::vfs::Entry;
 
+pub mod esedb;
 pub mod filestat;
 pub mod lnk;
 pub mod mft;
@@ -43,6 +44,7 @@ const fn tried(name: &'static str, parse: fn(&Ctx) -> Result<()>) -> Parser {
 pub fn all(filter: &ParserFilter) -> Vec<Parser> {
     let parsers = vec![
         signed("custom_destinations", &[(-4, b"\xab\xfb\xbf\xba")], lnk::parse_custom_destinations),
+        signed("esedb", &[(4, b"\xef\xcd\xab\x89")], esedb::parse),
         signed("lnk", &[(4, b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F")], lnk::parse),
         signed("mft", &[(0, b"FILE")], mft::parse),
         signed(
