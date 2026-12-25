@@ -11,6 +11,8 @@ use crate::datetime::{parse_iso8601, Dt};
 type Result<T> = std::result::Result<T, String>;
 
 const MAXIMUM_DEPTH: usize = 128;
+/// Start of the year 1, in microseconds since the POSIX epoch.
+const FIRST_YEAR: i64 = -62_135_596_800_000_000;
 /// Limits the size of a list with objects that are referenced many times.
 const MAXIMUM_OBJECTS: usize = 20_000_000;
 
@@ -36,7 +38,20 @@ impl Plist {
         if data.starts_with(b"bplist0") {
             BinaryReader::new(data)?.read_root()
         } else {
-            parse_xml(&decode_text(data))
+            // Quickly rules out other files.
+            let is_text_start = |b: &&u8| !matches!(b, 0 | 0xef | 0xbb | 0xbf | 0xfe | 0xff) && !b.is_ascii_whitespace();
+            if data.iter().find(is_text_start) != Some(&b'<') {
+                return Err("unsupported format".into());
+            }
+            let text = decode_text(data);
+            let text = text.trim_start();
+            if !text.starts_with("<?xml") && !text.starts_with("<plist") {
+                return Err("unsupported format".into());
+            }
+            // Data after the end of the property list is ignored.
+            const END: &str = "</plist>";
+            let end = text.find(END).ok_or("missing end of plist")?;
+            parse_xml(&text[..end + END.len()])
         }
     }
 
@@ -110,7 +125,17 @@ impl Plist {
 
 /// Decodes the text of an XML property list using its byte order mark.
 fn decode_text(data: &[u8]) -> Cow<'_, str> {
-    encoding_rs::UTF_8.decode(data).0
+    match data {
+        [0xff, 0xfe, 0, 0, ..] | [0, 0, 0xfe, 0xff, ..] => {
+            let is_big_endian = data[0] == 0;
+            let characters = data[4..].chunks_exact(4).map(|c| {
+                let code = if is_big_endian { c.u32be(0) } else { c.u32(0) };
+                char::from_u32(code.unwrap()).unwrap_or(char::REPLACEMENT_CHARACTER)
+            });
+            characters.collect::<String>().into()
+        }
+        _ => encoding_rs::UTF_8.decode(data).0,
+    }
 }
 
 struct BinaryReader<'a> {
@@ -131,6 +156,9 @@ fn integer(data: &[u8]) -> usize {
 impl<'a> BinaryReader<'a> {
     fn new(data: &'a [u8]) -> Result<Self> {
         let trailer = data.at(data.len().wrapping_sub(32), 32)?;
+        if !(1..=8).contains(&trailer[6]) || !(1..=8).contains(&trailer[7]) {
+            return Err("unsupported trailer".into());
+        }
         Ok(BinaryReader {
             data,
             offset_size: trailer[6] as usize,
@@ -218,13 +246,19 @@ fn parse_xml(text: &str) -> Result<Plist> {
     let mut stack: Vec<Open> = Vec::new();
     let mut root = None;
     let mut content = String::new();
+    let mut depth = 0;
     let mut reader = quick_xml::Reader::from_str(text);
     reader.config_mut().expand_empty_elements = true;
     loop {
-        let value = match reader.read_event().map_err(|e| e.to_string())? {
+        let event = reader.read_event().map_err(|e| e.to_string())?;
+        if matches!(event, Event::End(_)) {
+            depth -= 1;
+        }
+        let value = match event {
             Event::Eof => break,
             Event::Start(tag) => {
                 content.clear();
+                depth += 1;
                 match tag.name().as_ref() {
                     b"dict" => stack.push(Open::Dict(Vec::new(), None)),
                     b"array" => stack.push(Open::Array(Vec::new())),
@@ -268,7 +302,9 @@ fn parse_xml(text: &str) -> Result<Plist> {
                 b"false" => Plist::Bool(false),
                 b"date" => {
                     let time = parse_iso8601(content.trim(), "s").and_then(|t| t.micros());
-                    Plist::Date(time.ok_or_else(|| format!("invalid date: {}", content))? as i64)
+                    let time = time.ok_or_else(|| format!("invalid date: {}", content))? as i64;
+                    // The year 0 is used for dates that are not set.
+                    if time < FIRST_YEAR { Plist::Null } else { Plist::Date(time) }
                 }
                 b"data" => {
                     let text: String = content.split_ascii_whitespace().collect();
@@ -290,7 +326,7 @@ fn parse_xml(text: &str) -> Result<Plist> {
             None => root = Some(value),
         }
     }
-    if !stack.is_empty() {
+    if depth != 0 {
         return Err("missing end of element".into());
     }
     root.ok_or("missing root element".into())

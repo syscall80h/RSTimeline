@@ -6,14 +6,19 @@ use crate::engine::{Ctx, ParserFilter, Result};
 use crate::value::EventData;
 use crate::vfs::Entry;
 
+pub mod chrome;
 pub mod cookies;
 pub mod esedb;
 pub mod filestat;
+pub mod firefox_cache;
+pub mod java_idx;
 pub mod lnk;
 pub mod mft;
 pub mod msiecf;
 pub mod olecf;
+pub mod opera;
 pub mod pe;
+pub mod plist;
 pub mod prefetch;
 pub mod shell_items;
 pub mod sqlite;
@@ -49,8 +54,14 @@ const fn tried(name: &'static str, parse: fn(&Ctx) -> Result<()>) -> Parser {
 
 pub fn all(filter: &ParserFilter) -> Vec<Parser> {
     let parsers = vec![
+        signed("binary_cookies", &[(0, b"cook\0")], cookies::parse_binary_cookies),
+        signed("chrome_cache", &[(0, b"\xc3\xca\x03\xc1")], chrome::parse_cache),
+        tried("chrome_preferences", chrome::parse_preferences),
         signed("custom_destinations", &[(-4, b"\xab\xfb\xbf\xba")], lnk::parse_custom_destinations),
         signed("esedb", &[(4, b"\xef\xcd\xab\x89")], esedb::parse),
+        tried("firefox_cache", firefox_cache::parse_cache1),
+        tried("firefox_cache2", firefox_cache::parse_cache2),
+        tried("java_idx", java_idx::parse),
         signed("lnk", &[(4, b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F")], lnk::parse),
         signed("mft", &[(0, b"FILE")], mft::parse),
         signed("msiecf", &[(0, b"Client UrlCache MMF Ver ")], msiecf::parse),
@@ -59,7 +70,10 @@ pub fn all(filter: &ParserFilter) -> Vec<Parser> {
             &[(0, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"), (0, b"\x0e\x11\xfc\r\xd0\xcf\x11\x0e")],
             olecf::parse,
         ),
+        tried("opera_global", opera::parse_global_history),
+        tried("opera_typed_history", opera::parse_typed_history),
         signed("pe", &[(0, b"MZ")], pe::parse),
+        Parser { name: "plist", signatures: &[(0, b"bplist")], always_try: true, parse: plist::parse },
         signed("prefetch", &[(4, b"SCCA"), (0, b"MAM\x04")], prefetch::parse),
         signed("sqlite", &[(0, b"SQLite format 3")], sqlite::parse),
         signed("winevt", &[(4, b"LfLe")], winevt::parse),

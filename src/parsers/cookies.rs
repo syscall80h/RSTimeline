@@ -1,8 +1,8 @@
 //! Contents of well-known browser cookies.
 
-use crate::bytes::Bytes;
+use crate::bytes::{ascii, until_nul, Bytes};
 use crate::datetime::Dt;
-use crate::engine::Ctx;
+use crate::engine::{Ctx, Error, Result};
 use crate::value::{EventData, Value};
 
 /// Decodes %xx escapes.
@@ -92,4 +92,41 @@ pub fn parse(ctx: &Ctx, chain: &str, name: &str, data: &str, url: &str) {
         }
     }
     ctx.emit(&chain, event);
+}
+
+/// Parses the binary cookies of Safari.
+pub fn parse_binary_cookies(ctx: &Ctx) -> Result<()> {
+    const PARSER: &str = "binary_cookies";
+    let number_of_pages = ctx.data.u32be(4)? as usize;
+    let page_sizes = ctx.data.at(8, number_of_pages.saturating_mul(4))?;
+    let mut offset = 8 + page_sizes.len();
+    for size in page_sizes.chunks_exact(4) {
+        let page = ctx.data.at(offset, size.u32be(0)? as usize)?;
+        offset += page.len();
+        for index in 0..page.u32(4)? as usize {
+            let record = page.tail(page.u32(8 + index * 4)? as usize);
+            let text = |offset: usize| match record.u32(offset)? {
+                0 => Ok(None),
+                offset => Ok::<_, Error>(Some(ascii(until_nul(record.tail(offset as usize))))),
+            };
+            let time = |offset: usize| {
+                let time = record.f64(offset)?;
+                Ok::<_, Error>(Some(time).filter(|t| *t != 0.0).map(Dt::cocoa))
+            };
+            let (url, name, value) = (text(16)?, text(20)?, text(28)?);
+            let event = EventData::new("safari:cookie:entry")
+                .with("cookie_name", name.as_deref())
+                .with("cookie_value", value.as_deref())
+                .with("creation_time", time(48)?)
+                .with("expiration_time", time(40)?)
+                .with("flags", record.u32(8)?)
+                .with("path", text(24)?)
+                .with("url", url.as_deref());
+            ctx.emit(PARSER, event);
+            if let (Some(name), Some(value)) = (name, value) {
+                parse(ctx, PARSER, &name, &value, url.as_deref().unwrap_or(""));
+            }
+        }
+    }
+    Ok(())
 }
