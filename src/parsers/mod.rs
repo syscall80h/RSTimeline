@@ -6,15 +6,18 @@ use crate::engine::{Ctx, ParserFilter, Result};
 use crate::value::EventData;
 use crate::vfs::Entry;
 
+pub mod bencode;
 pub mod bodyfile;
 pub mod chrome;
 pub mod cookies;
+pub mod czip;
 pub mod dsv;
 pub mod esedb;
 pub mod filestat;
 pub mod firefox_cache;
 pub mod ivanti_vc0;
 pub mod java_idx;
+pub mod jsonl;
 pub mod lnk;
 pub mod mft;
 pub mod msiecf;
@@ -62,16 +65,19 @@ const fn tried(name: &'static str, parse: fn(&Ctx) -> Result<()>) -> Parser {
 
 pub fn all(filter: &ParserFilter) -> Vec<Parser> {
     let parsers = vec![
+        tried("bencode", bencode::parse),
         signed("binary_cookies", &[(0, b"cook\0")], cookies::parse_binary_cookies),
         tried("bodyfile", bodyfile::parse),
         signed("chrome_cache", &[(0, b"\xc3\xca\x03\xc1")], chrome::parse_cache),
         tried("chrome_preferences", chrome::parse_preferences),
         signed("custom_destinations", &[(-4, b"\xab\xfb\xbf\xba")], lnk::parse_custom_destinations),
+        tried("czip", czip::parse),
         signed("esedb", &[(4, b"\xef\xcd\xab\x89")], esedb::parse),
         tried("firefox_cache", firefox_cache::parse_cache1),
         tried("firefox_cache2", firefox_cache::parse_cache2),
         tried("ivanti_vc0", ivanti_vc0::parse),
         tried("java_idx", java_idx::parse),
+        tried("jsonl", jsonl::parse),
         signed("lnk", &[(4, b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F")], lnk::parse),
         tried("mcafee_protection", dsv::parse_mcafee),
         signed("mft", &[(0, b"FILE")], mft::parse),
