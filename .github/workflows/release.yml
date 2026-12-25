@@ -1,5 +1,5 @@
-# Tests every push to main. When the version in Cargo.toml has no tag yet, the executables are built and published as a
-# GitHub release, which creates the tag.
+# Tests every push to main, builds the executables and publishes them as a GitHub release, which creates the tag. The
+# version is that of the last tag with the patch number incremented, or that in Cargo.toml when it is higher.
 name: Release
 
 on:
@@ -21,21 +21,20 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
-      is_new: ${{ steps.version.outputs.is_new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: version
         run: |
-          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
-          tag=$(git ls-remote --tags origin "refs/tags/v$version")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "is_new=$([ -z "$tag" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          minimum=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
+          last=$(git ls-remote --tags origin | sed -nE 's|.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$|\1|p' | sort -V | tail -1)
+          next=$(echo "$last" | awk -F. '{ print $1 "." $2 "." $3 + 1 }')
+          version=$(printf '%s\n' "$minimum" "$next" | sort -V | tail -1)
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
       - run: rustup update --no-self-update stable
       - run: cargo test --locked --profile fast
 
   build:
     needs: test
-    if: needs.test.outputs.is_new == 'true'
     strategy:
       matrix:
         include:
@@ -47,6 +46,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.test.outputs.version }}
       NAME: rstimeline-${{ needs.test.outputs.version }}-${{ matrix.target }}
       CARGO_PROFILE_RELEASE_STRIP: symbols
       # No Visual C++ runtime has to be installed on Windows.
@@ -54,6 +54,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustup update --no-self-update stable && rustup target add "$TARGET"
+      - run: |
+          perl -pi -e 's/^version = .*/version = "$ENV{VERSION}"/' Cargo.toml
+          cargo update --workspace
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
       # The runner has an ARM processor and does not run the tests of the other architecture.

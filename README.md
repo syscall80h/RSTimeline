@@ -122,8 +122,9 @@ read when they are larger than their volume.
 cargo test
 ```
 
-To publish a release, change `version` in `Cargo.toml` and push to `main`: when the tests pass, GitHub Actions builds the
-executables, creates the tag and publishes them. Other pushes to `main` are only tested.
+Every push to `main` publishes a release: when the tests pass, GitHub Actions increments the patch number of the last tag,
+builds the executables, creates the tag and publishes them. To change the major or minor number, set `version` in
+`Cargo.toml`. A commit message with `[skip ci]` does not publish anything.
 
 The formatters, timeliner definitions, presets and event message database in `data` come from Plaso. RSTimeline is not
 affiliated with the Plaso project. It is licensed under the Apache License 2.0, see [LICENSE](LICENSE) and
