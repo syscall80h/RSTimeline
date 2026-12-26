@@ -6,6 +6,7 @@
 
 use crate::datetime::{write_iso8601_micros, Dt};
 use crate::formatters::{sorted_registry_values, DataType};
+use crate::progress::Progress;
 use crate::value::{write_py_float, EventData, Value};
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -497,7 +498,7 @@ impl Sink {
     }
 
     /// Merges all runs and returns the number of events written.
-    pub fn finish(self, output: &mut dyn Write) -> Result<u64> {
+    pub fn finish(self, output: &mut dyn Write, progress: &Progress) -> Result<u64> {
         let remaining: Vec<Buffer> =
             self.buffers.iter().map(|b| std::mem::take(&mut *b.lock().unwrap())).filter(|b| !b.entries.is_empty()).collect();
         remaining.into_par_iter().for_each(|b| self.finish_run(b.data, b.entries));
@@ -514,6 +515,7 @@ impl Sink {
         }
         let mut written = 0u64;
         let bounds = partition_bounds(&runs);
+        progress.add_total(bounds.len() as u64);
         for window in bounds.chunks(rayon::current_num_threads() * 2) {
             let ordered: Vec<Vec<(u32, u32)>> = window.par_iter().map(|b| merge_range(&runs, b.0, b.1)).collect();
             let mut starts = Vec::with_capacity(ordered.len());
@@ -528,6 +530,7 @@ impl Sink {
                 .collect();
             for block in blocks {
                 output.write_all(&block)?;
+                progress.finish(1);
             }
         }
         if self.format == Format::Json {
@@ -640,7 +643,7 @@ mod tests {
             sink.write(&context, &[moment]);
         }
         let mut out = Vec::new();
-        assert_eq!(sink.finish(&mut out).unwrap(), 3);
+        assert_eq!(sink.finish(&mut out, &Progress::default()).unwrap(), 3);
         let text = String::from_utf8(out).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[1], "1970-01-01T00:00:00.000003+00:00,d,N/A,N/A,'=1 2,p,,-");
@@ -669,7 +672,7 @@ mod tests {
                 sink.write(&context, &[moment]);
             }
             let mut out = Vec::new();
-            assert_eq!(sink.finish(&mut out).unwrap(), 2);
+            assert_eq!(sink.finish(&mut out, &Progress::default()).unwrap(), 2);
             let text = String::from_utf8(out).unwrap();
             let recovered: Vec<bool> = text.lines().rev().take(2).map(|line| line.contains("recovered")).collect();
             assert_eq!(recovered, [true, false]);

@@ -50,6 +50,8 @@ The format follows from the extension of the output file or from `--format`:
 | `csv`   | the default fields of `psort -o dynamic`                                                     |
 | `json`  | one object with all events, like `psort -o json` with an additional `datetime` field          |
 
+A progress bar is shown on a terminal, unless `--quiet` is used.
+
 Events are sorted by time and duplicates are removed. Useful options, see `--help` for all of them:
 
 | Option                          | Purpose                                                                    |

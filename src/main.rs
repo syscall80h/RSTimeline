@@ -23,6 +23,7 @@ mod parsers;
 mod pe;
 mod plist;
 mod presets;
+mod progress;
 mod regf;
 mod regf_log;
 mod source;
@@ -40,10 +41,12 @@ use anyhow::{bail, Context, Result};
 use clap::Parser;
 use engine::{App, Hasher, Options, ParserFilter};
 use output::{Format, Sink};
+use progress::{Bar, Progress};
 use source::{Selection, Selections};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use system::System;
 
 #[global_allocator]
@@ -133,7 +136,7 @@ struct Arguments {
     #[arg(long)]
     logfile: Option<PathBuf>,
 
-    /// Do not print a summary.
+    /// Do not show the progress and a summary.
     #[arg(short, long)]
     quiet: bool,
 }
@@ -277,9 +280,12 @@ fn main() -> Result<()> {
         files: AtomicU64::new(0),
         bytes: AtomicU64::new(0),
         warnings: AtomicU64::new(0),
+        progress: Default::default(),
     };
 
+    let bar = Bar::show("Extracting", &app.progress, !arguments.quiet);
     app.process_trees(roots);
+    drop(bar);
 
     let extracted = started.elapsed();
     let App { sink, files, bytes, warnings, options, .. } = app;
@@ -287,7 +293,12 @@ fn main() -> Result<()> {
         use std::io::Write;
         log.into_inner().unwrap().flush()?;
     }
-    let events = sink.finish(&mut *output)?;
+    let progress = Arc::new(Progress::default());
+    // The bar would be mixed with the events when these are written to the terminal.
+    let is_shown = !arguments.quiet && !(to_stdout && std::io::stdout().is_terminal());
+    let bar = Bar::show("Writing", &progress, is_shown);
+    let events = sink.finish(&mut *output, &progress)?;
+    drop(bar);
     if !arguments.quiet {
         eprintln!(
             "{} events from {} files ({:.1} MiB), {} warnings, {:.2}s extraction, {:.2}s total",

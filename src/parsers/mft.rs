@@ -205,7 +205,9 @@ pub fn parse(ctx: &Ctx) -> Result<()> {
         if let Err(e) = mft.parse_entry(ctx, index) {
             ctx.warn(NAME, format!("unable to parse MFT entry: {} with error: {}", index, e));
         }
+        ctx.app.progress.add_partial(entry_size as u64);
     });
+    ctx.app.progress.remove_partial(count * entry_size as u64);
     Ok(())
 }
 

@@ -5,6 +5,7 @@ use crate::formatters::{DataType, Formatters};
 use crate::output::{EventContext, Moment, Sink, StreamFields};
 use crate::parsers::{self, Parser};
 use crate::archive::ArchiveFileSystem;
+use crate::progress::Progress;
 use crate::system::{find_system, System};
 use crate::ntfs::INDEX_MASK;
 use crate::ntfs_volume::metadata_file;
@@ -102,6 +103,7 @@ pub struct App {
     pub files: AtomicU64,
     pub bytes: AtomicU64,
     pub warnings: AtomicU64,
+    pub progress: Arc<Progress>,
 }
 
 /// Dates seen in a log that lacks a year, or a full date, per entry.
@@ -363,6 +365,13 @@ fn standard_offset(zone: chrono_tz::Tz, local_seconds: i64) -> i32 {
     }
 }
 
+/// Number of bytes to process, to determine the progress.
+fn work(entry: &Entry) -> u64 {
+    // The other files with the structure of a file system are not read or have a large sparse part.
+    let is_read = matches!(metadata_file(entry), None | Some(Some("mft")));
+    entry.size.filter(|_| entry.kind == Kind::File && is_read).unwrap_or(0)
+}
+
 fn signature_matches(data: &[u8], offset: i64, pattern: &[u8]) -> bool {
     let start = if offset < 0 { data.len() as i64 + offset } else { offset };
     start >= 0 && data.get(start as usize..).is_some_and(|d| d.starts_with(pattern))
@@ -385,6 +394,7 @@ impl App {
     pub fn process_trees(&self, roots: Vec<Entry>) {
         rayon::scope(|scope| {
             for root in roots {
+                self.progress.add_total(work(&root));
                 scope.spawn(move |scope| self.spawn(scope, root, 0));
             }
         });
@@ -394,6 +404,7 @@ impl App {
         if entry.kind == Kind::Directory && depth < 255 {
             match entry.list() {
                 Ok(children) => {
+                    self.progress.add_total(children.iter().map(work).sum());
                     for child in children {
                         scope.spawn(move |scope| self.spawn(scope, child, depth + 1));
                     }
@@ -404,6 +415,9 @@ impl App {
         // The root directory of a file system in another file has no metadata of its own.
         if depth > 0 || entry.fs.type_indicator() == "OS" {
             self.process_guarded(&entry);
+        }
+        if entry.kind == Kind::File {
+            self.progress.finish_file(work(&entry));
         }
     }
 
