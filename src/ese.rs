@@ -1,6 +1,7 @@
 //! Extensible Storage Engine (ESE) databases.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::bytes::{cp1252, guid, utf16, Bytes};
@@ -15,6 +16,9 @@ const MAXIMUM_DEPTH: usize = 16;
 
 const PAGE_IS_LEAF: u32 = 2;
 const PAGE_IS_EMPTY: u32 = 8;
+
+/// The upper bits of the number of tags are reserved in recent format revisions.
+const NUMBER_OF_TAGS_MASK: u16 = 0x0fff;
 
 const TAG_IS_DELETED: u16 = 2;
 const TAG_HAS_COMMON_KEY: u16 = 4;
@@ -90,12 +94,22 @@ impl<'a> Database<'a> {
     fn leaf_values(&self, root: u32) -> Vec<&'a [u8]> {
         let mut values = Vec::new();
         // Pages that cannot be read are skipped.
-        self.walk(root, 0, &mut |_, _, data| values.push(data));
+        self.walk(root, 0, &mut HashSet::new(), &mut |_, _, data| values.push(data));
         values
     }
 
     /// Calls `visit` with the common key, local key and data of the values of the leaf pages.
-    fn walk(&self, page: u32, depth: usize, visit: &mut dyn FnMut(&'a [u8], &'a [u8], &'a [u8])) {
+    /// Every page is read once, as those of a corrupt database can refer to each other.
+    fn walk(
+        &self,
+        page: u32,
+        depth: usize,
+        visited: &mut HashSet<u32>,
+        visit: &mut dyn FnMut(&'a [u8], &'a [u8], &'a [u8]),
+    ) {
+        if !visited.insert(page) {
+            return;
+        }
         let Ok(page) = self.data.at((page as usize + 1) * self.page_size, self.page_size) else { return };
         let header_size = if self.is_extended { 80 } else { 40 };
         let mask = if self.is_extended { 0x7fff } else { 0x1fff };
@@ -111,7 +125,7 @@ impl<'a> Database<'a> {
             Some((data, flags >> 13))
         };
         let common_key = value(0).map_or(&[][..], |v| v.0);
-        for (data, flags) in (1..number_of_tags as usize).filter_map(value) {
+        for (data, flags) in (1..(number_of_tags & NUMBER_OF_TAGS_MASK) as usize).filter_map(value) {
             if flags & TAG_IS_DELETED != 0 {
                 continue;
             }
@@ -127,7 +141,7 @@ impl<'a> Database<'a> {
             if page_flags & PAGE_IS_LEAF != 0 {
                 visit(common_key, key, data);
             } else if let Ok(child) = data.u32(0) {
-                self.walk(child, depth + 1, visit);
+                self.walk(child, depth + 1, visited, visit);
             }
         }
     }
@@ -179,7 +193,9 @@ impl<'a> Database<'a> {
         let values = table.long_values.get_or_init(|| {
             let mut values = Vec::new();
             if table.long_values_root != 0 {
-                self.walk(table.long_values_root, 0, &mut |common, key, data| values.push(([common, key].concat(), data)));
+                self.walk(table.long_values_root, 0, &mut HashSet::new(), &mut |common, key, data| {
+                    values.push(([common, key].concat(), data))
+                });
             }
             values
         });
@@ -333,5 +349,39 @@ impl<'a> Record<'_, 'a> {
 
     pub fn integer(&self, name: &str) -> Option<i64> {
         self.value(name).as_i64()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE_SIZE: usize = 4096;
+
+    /// Writes a page of which the values have an empty key.
+    fn write_page(data: &mut [u8], page: usize, flags: u32, values: &[&[u8]]) {
+        let page = &mut data[(page + 1) * PAGE_SIZE..][..PAGE_SIZE];
+        // The upper bits contain the number of reserved tags.
+        page[34..36].copy_from_slice(&(0x1000 | (values.len() as u16 + 1)).to_le_bytes());
+        page[36..40].copy_from_slice(&flags.to_le_bytes());
+        let mut offset = 0;
+        for (index, value) in values.iter().enumerate() {
+            let tag = PAGE_SIZE - (index + 2) * 4;
+            page[tag..tag + 2].copy_from_slice(&(value.len() as u16 + 2).to_le_bytes());
+            page[tag + 2..tag + 4].copy_from_slice(&(offset as u16).to_le_bytes());
+            page[40 + offset + 2..][..value.len()].copy_from_slice(value);
+            offset += value.len() + 2;
+        }
+    }
+
+    #[test]
+    fn reserved_tags_and_cycles() {
+        let mut data = vec![0; 5 * PAGE_SIZE];
+        // The second and third child refer to the page itself and to a page that was read.
+        let children = [2u32, 1, 2].map(u32::to_le_bytes);
+        write_page(&mut data, 1, 0, &[&children[0], &children[1], &children[2]]);
+        write_page(&mut data, 2, PAGE_IS_LEAF, &[b"first", b"second"]);
+        let database = Database { data: &data, page_size: PAGE_SIZE, is_extended: false, tables: Vec::new() };
+        assert_eq!(database.leaf_values(1), [&b"first"[..], b"second"]);
     }
 }
