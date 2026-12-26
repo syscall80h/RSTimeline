@@ -10,7 +10,7 @@ use crate::system::{find_system, System};
 use crate::ntfs::INDEX_MASK;
 use crate::ntfs_volume::metadata_file;
 use crate::value::{EventData, Value};
-use crate::vfs::{Data, DerivedFileSystem, Entry, Kind};
+use crate::vfs::{Data, DerivedFileSystem, Entry, FileSystem, Kind};
 use crate::winevt_rc::WinevtResources;
 use chrono::{Offset, TimeZone};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -66,7 +66,16 @@ pub struct Options {
     pub parser_filter: ParserFilter,
     /// Use the name of the system when an event has no hostname.
     pub fallback_hostname: bool,
+    /// Leave out times that are not of activity on the system.
+    pub activity_only: bool,
+    /// File system with copies of files, of which the times are not reported.
+    pub copies: Option<Arc<dyn FileSystem>>,
     pub log: Option<Mutex<std::io::BufWriter<std::fs::File>>>,
+}
+
+/// Tests if a time is that of activity on the system, other than when something expires or was compiled.
+fn is_activity(data_type: &str, description: &str) -> bool {
+    !data_type.starts_with("pe_coff:") && !matches!(description, "Compile Time" | "Expiration Time" | "Link Time")
 }
 
 /// Selection of parsers and plugins by name.
@@ -285,16 +294,21 @@ impl<'a> Ctx<'a> {
         let data_type = self.app.formatters.get(event.data_type);
         let Some(definition) = data_type else { return };
         let mut moments: Vec<Moment> = Vec::with_capacity(4);
+        let mut is_filtered = false;
         for (name, description) in &definition.times {
             let times: &[Dt] = match event.get(name) {
                 Some(Value::DateTime(d)) => std::slice::from_ref(d),
                 Some(Value::DateTimes(l)) => l,
                 _ => continue,
             };
+            if self.app.options.activity_only && !is_activity(event.data_type, description) {
+                is_filtered = true;
+                continue;
+            }
             moments.extend(times.iter().map(|d| self.moment(parser, d, description, base)));
         }
         if moments.is_empty() {
-            if !definition.place_holder {
+            if is_filtered || !definition.place_holder {
                 return;
             }
             moments.push(Moment { date_time: Dt::not_set(), timestamp: 0, description: "Not a time" });
@@ -390,6 +404,12 @@ impl App {
         self.options.parser_filter.enabled(name)
     }
 
+    fn has_file_stat(&self, entry: &Entry) -> bool {
+        // Files in an archive that was collected are not part of the same file system, their times are original.
+        let is_copy = self.options.copies.as_ref().is_some_and(|fs| std::ptr::addr_eq(Arc::as_ptr(fs), Arc::as_ptr(&entry.fs)));
+        entry.stream.is_none() && !is_copy && self.enabled("filestat")
+    }
+
     /// Walks directory trees and processes all entries in parallel.
     pub fn process_trees(&self, roots: Vec<Entry>) {
         rayon::scope(|scope| {
@@ -435,7 +455,7 @@ impl App {
             return self.process_metadata_file(entry, parser);
         }
         if entry.kind != Kind::File {
-            if entry.stream.is_none() && self.enabled("filestat") {
+            if self.has_file_stat(entry) {
                 parsers::filestat::parse(&Ctx::new(self, entry, &[], &[]));
             }
             return;
@@ -454,8 +474,7 @@ impl App {
         // Hashing is independent of parsing and dominates for large files.
         let hashes = hash_fields(hashers, &data);
         let ctx = Ctx::new(self, entry, &data, &hashes);
-        let has_metadata = entry.stream.is_none() && !matches!(entry.fs.type_indicator(), "BZIP2" | "XZ");
-        if has_metadata && self.enabled("filestat") {
+        if !matches!(entry.fs.type_indicator(), "BZIP2" | "XZ") && self.has_file_stat(entry) {
             parsers::filestat::parse(&ctx);
         }
         if data.is_empty() || parsers::skip_content(entry) {
@@ -482,7 +501,7 @@ impl App {
 
     /// Processes a file with the structure of a file system, most of which have only metadata of interest.
     fn process_metadata_file(&self, entry: &Entry, parser: Option<&str>) {
-        if entry.stream.is_none() && self.enabled("filestat") {
+        if self.has_file_stat(entry) {
             let mut ctx = Ctx::new(self, entry, &[], &[]);
             ctx.stream.json.clear();
             parsers::filestat::parse(&ctx);
@@ -541,5 +560,19 @@ impl App {
             Err(e) => self.warn(&display_name(entry), "", format!("unable to decompress: {}", e)),
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_of_activity() {
+        assert!(is_activity("windows:registry:amcache", "Content Modification Time"));
+        assert!(!is_activity("windows:registry:amcache", "Link Time"));
+        assert!(is_activity("chrome:cookie:entry", "Last Access Time"));
+        assert!(!is_activity("chrome:cookie:entry", "Expiration Time"));
+        assert!(!is_activity("pe_coff:file", "Creation Time"));
     }
 }

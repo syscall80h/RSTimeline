@@ -75,10 +75,35 @@ impl Finder {
     }
 }
 
+const MAXIMUM_DEPTH: usize = 6;
+const MAXIMUM_DIRECTORIES: usize = 10_000;
+
+/// Tests if the source is a collection of files with the `$MFT` of a volume, which has the times of the original files.
+pub fn is_collection_with_mft(source: &Entry) -> bool {
+    if !matches!(source.fs.type_indicator(), "OS" | "TAR" | "ZIP") {
+        return false;
+    }
+    let mut queue = VecDeque::from([(source.clone(), 0)]);
+    let mut count = 0;
+    while let Some((directory, depth)) = queue.pop_front() {
+        count += 1;
+        if directory.kind != Kind::Directory || count > MAXIMUM_DIRECTORIES {
+            continue;
+        }
+        let children = directory.list().unwrap_or_default();
+        let is_mft = |file: &Entry| file.kind == Kind::File && file.name() == "$MFT" && file.size != Some(0);
+        if children.iter().any(is_mft) {
+            return true;
+        }
+        if depth < MAXIMUM_DEPTH {
+            queue.extend(children.into_iter().map(|child| (child, depth + 1)));
+        }
+    }
+    false
+}
+
 /// Finds the root directories of systems, such as "C" in a collection of files.
 pub fn find_systems(source: &Entry) -> Vec<System> {
-    const MAXIMUM_DEPTH: usize = 6;
-    const MAXIMUM_DIRECTORIES: usize = 10_000;
     let mut systems = Vec::new();
     let mut queue = VecDeque::from([(source.clone(), 0)]);
     let mut count = 0;

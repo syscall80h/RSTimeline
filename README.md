@@ -42,6 +42,31 @@ rstimeline collection.zip --output timeline.csv
 rstimeline disk.E01 --vss-stores all --output timeline.jsonl
 ```
 
+More examples:
+
+```
+# Every parser, including those that are not in the presets, such as mft for the $MFT
+rstimeline /evidence/collection --parsers all --output timeline.csv
+
+# Only what happened on the system: no expiration dates, compilation dates or dates of the collected copies
+rstimeline /evidence/collection --parsers all --activity-only --output activity.csv
+
+# Only some artifacts: event logs, prefetch files and the registry
+rstimeline /evidence/collection --parsers winevtx,prefetch,winreg --output execution.csv
+
+# Everything but the times of files, without hashes to be faster
+rstimeline /evidence/collection --parsers 'all,!filestat,!mft,!usnjrnl' --hashers none --output timeline.csv
+
+# Replace an earlier result, and list what could not be parsed
+rstimeline /evidence/collection --output timeline.csv --overwrite --logfile warnings.log
+
+# Logs in local time without a year
+rstimeline /evidence/var/log --timezone Europe/Paris --year 2024 --output logs.jsonl
+
+# Search the events without an intermediate file
+rstimeline /evidence/collection --quiet --output - | grep -i powershell
+```
+
 The format follows from the extension of the output file or from `--format`:
 
 | Format  | Contents                                                                                     |
@@ -65,10 +90,24 @@ Events are sorted by time and duplicates are removed. Useful options, see `--hel
 | `--vss-stores all`, `--vss-only`| process volume shadow copies, which are only reported by default            |
 | `--hashers md5,sha256`          | hashes of the files, `sha256` by default, `none` is faster                  |
 | `--output-fallback-hostname`    | add the name of the system to events without a hostname                    |
+| `--activity-only`               | leave out dates that are not of activity, see [below](#only-activity)      |
 | `--logfile warnings.log`       | write files and records that could not be parsed                            |
 
 Like Plaso, the presets of the operating system are used when one is found at the root of a directory or disk image.
 These do not include every parser, for example not `mft` on Windows. Use `--parsers all` for everything.
+
+### Only activity
+
+Some dates are correct but do not tell when something happened, and are often in the future. `--activity-only` leaves out:
+
+- expiration dates, such as those of cookies and cached files
+- compilation dates of executables: the `Link Time` of an AMCache, the events of `pe` and firmware. Windows is built in
+  such a way that this field often has a hash instead of a date, which gives years such as 2103.
+- `filestat` events of a collection of files (a directory, zip or tar) that has an `$MFT`. They have the times of the
+  copies, those of the original files are read from the `$MFT`. The parser `mft` is added to the presets for this. When
+  `--parsers` is used without `mft`, the `filestat` events are kept.
+
+Without this option, the events are the same as those of Plaso.
 
 ### Timesketch
 

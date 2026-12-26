@@ -120,6 +120,11 @@ struct Arguments {
     #[arg(long)]
     output_fallback_hostname: bool,
 
+    /// Leave out times that are not of activity: expiration and compilation times, and those of
+    /// the collected copies of files when the collection has an $MFT.
+    #[arg(long)]
+    activity_only: bool,
+
     /// Number of worker threads, 0 for one per CPU.
     #[arg(short, long, default_value_t = 0)]
     workers: usize,
@@ -254,7 +259,19 @@ fn main() -> Result<()> {
             eprintln!("{} detected, using presets: {} (--parsers all for all parsers)", system.family, names.join(", "));
         }
     }
+    let collection = roots.iter().find(|root| arguments.activity_only && system::is_collection_with_mft(root));
+    if collection.is_some() && arguments.parsers.is_empty() && !names.is_empty() {
+        // Not part of the presets, but it replaces the times of the files.
+        names.push("mft".to_owned());
+    }
     let parser_filter = parser_filter(&names);
+    let copies = collection.filter(|_| parser_filter.enabled("mft")).map(|root| root.fs.clone());
+    if collection.is_some() && !arguments.quiet {
+        eprintln!("{}", match copies.is_some() {
+            true => "times of files are read from the $MFT, not from the collected copies",
+            false => "times of the collected copies of files are kept, add the parser mft to use those of the $MFT",
+        });
+    }
     let app = App {
         formatters: formatters::Formatters::load().context("invalid formatter definitions")?,
         resources: Default::default(),
@@ -275,6 +292,8 @@ fn main() -> Result<()> {
             preferred_year: arguments.year,
             parser_filter,
             fallback_hostname: arguments.output_fallback_hostname,
+            activity_only: arguments.activity_only,
+            copies,
             log,
         },
         files: AtomicU64::new(0),

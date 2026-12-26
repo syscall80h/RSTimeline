@@ -160,3 +160,109 @@ fn time_zone_of_local_times() {
     };
     assert_eq!(find("UTC") - find("Europe/Paris"), 3_600_000_000);
 }
+
+/// Creates a collection with a file, cookies, an executable and an archive with a file.
+fn collection() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("C");
+    std::fs::create_dir_all(root.join("Windows/System32/config")).unwrap();
+    std::fs::write(root.join("file.txt"), "text").unwrap();
+    std::fs::copy(test_file("syslog.tgz"), root.join("logs.tgz")).unwrap();
+    let cookies = rusqlite::Connection::open(root.join("Cookies")).unwrap();
+    cookies
+        .execute_batch(
+            "CREATE TABLE meta (key, value);
+            CREATE TABLE cookies (creation_utc, expires_utc, has_expires, host_key, is_httponly, is_persistent,
+                is_secure, last_access_utc, name, path, value);
+            INSERT INTO cookies VALUES (13400000000000000, 15000000000000000, 1, 'example.com', 0, 1, 0,
+                13400000001000000, 'name', '/', '');",
+        )
+        .unwrap();
+    let mut program = vec![0; 512];
+    program[..2].copy_from_slice(b"MZ");
+    program[60] = 64;
+    program[64..68].copy_from_slice(b"PE\0\0");
+    program[72..76].copy_from_slice(&0xf000_0000_u32.to_le_bytes());
+    program[88..90].copy_from_slice(&0x20b_u16.to_le_bytes());
+    std::fs::write(root.join("program.exe"), program).unwrap();
+    directory
+}
+
+#[test]
+fn only_activity() {
+    let directory = collection();
+    let is_copy = |event: &&Value| {
+        event["parser"] == "filestat" && event["display_name"].as_str().unwrap().starts_with("OS:")
+    };
+    let has_time = |events: &[Value], name: &str| events.iter().any(|event| event["timestamp_desc"] == name);
+    let has_parser = |events: &[Value], name: &str| events.iter().any(|event| event["parser"] == name);
+    let source = directory.path();
+
+    let all = events(source, &["--parsers", "all", "--archives", "tar"]);
+    assert!(has_time(&all, "Expiration Time") && has_parser(&all, "pe"));
+
+    // Without an $MFT, the times of the copies are the only ones.
+    let activity = events(source, &["--parsers", "all", "--archives", "tar", "--activity-only"]);
+    assert!(!has_time(&activity, "Expiration Time") && !has_parser(&activity, "pe"));
+    assert!(has_time(&activity, "Creation Time") && has_parser(&activity, "sqlite/chrome_66_cookies"));
+    let removed = all.iter().filter(|e| e["timestamp_desc"] == "Expiration Time" || e["parser"] == "pe").count();
+    assert_eq!(activity.len(), all.len() - removed);
+    assert!(activity.iter().any(|event| is_copy(&event)));
+
+    std::fs::write(source.join("C/$MFT"), "FILE").unwrap();
+    let activity = events(source, &["--parsers", "all", "--archives", "tar", "--activity-only"]);
+    assert_eq!(activity.iter().filter(is_copy).count(), 0);
+    assert!(has_parser(&activity, "filestat"), "times of files in an archive are missing");
+    assert!(events(source, &["--parsers", "all"]).iter().any(|event| is_copy(&event)));
+
+    // The parser of the $MFT is added to the presets, but not to the parsers of the user.
+    assert_eq!(events(source, &["--activity-only"]).iter().filter(is_copy).count(), 0);
+    let selected = events(source, &["--parsers", "filestat", "--activity-only"]);
+    assert!(selected.iter().any(|event| is_copy(&event)));
+}
+
+#[test]
+fn only_activity_in_zip_archive_and_disk_image() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("collection.zip");
+    let entries: [(&str, &[u8]); 2] = [("C/$MFT", b"FILE"), ("C/file.txt", b"text")];
+    std::fs::write(&path, stored_zip(&entries)).unwrap();
+    // The third is that of the directory.
+    assert_eq!(count(&events(&path, &["--parsers", "all"]), "parser")["filestat"], 3);
+    assert!(events(&path, &["--parsers", "all", "--activity-only"]).is_empty());
+
+    // The times of files in a disk image are original.
+    let (_directory, path) = decompress("usnjrnl.qcow2");
+    assert_eq!(events(&path, &["--parsers", "all", "--activity-only"]), events(&path, &["--parsers", "all"]));
+}
+
+/// Creates a zip archive without compression.
+fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let (mut data, mut directory) = (Vec::new(), Vec::new());
+    for (name, content) in files {
+        let mut crc = flate2::Crc::new();
+        crc.update(content);
+        let mut header = vec![20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0x50];
+        header.extend(crc.sum().to_le_bytes());
+        header.extend([(content.len() as u32).to_le_bytes(); 2].concat());
+        header.extend((name.len() as u16).to_le_bytes());
+        header.extend([0, 0]);
+        directory.extend(b"PK\x01\x02\x14\0");
+        directory.extend(&header);
+        directory.extend([0; 10]);
+        directory.extend((data.len() as u32).to_le_bytes());
+        directory.extend(name.as_bytes());
+        data.extend(b"PK\x03\x04");
+        data.extend(&header);
+        data.extend(name.as_bytes());
+        data.extend(*content);
+    }
+    let offset = data.len() as u32;
+    data.extend(&directory);
+    data.extend(b"PK\x05\x06\0\0\0\0");
+    data.extend([(files.len() as u16).to_le_bytes(); 2].concat());
+    data.extend((directory.len() as u32).to_le_bytes());
+    data.extend(offset.to_le_bytes());
+    data.extend([0, 0]);
+    data
+}
