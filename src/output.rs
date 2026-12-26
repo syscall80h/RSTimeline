@@ -162,6 +162,8 @@ enum Slot {
     Timestamp,
     Description,
     Parser,
+    /// The labels of the event with the name of the field, not part of the hash.
+    Tag,
 }
 
 enum Field<'a> {
@@ -195,9 +197,6 @@ pub struct EventContext<'a> {
 /// Serializes the parts all moments have in common; returns the slots to fill.
 fn encode_json(c: &EventContext, text: &mut Vec<u8>) -> Vec<(usize, Slot)> {
     let event = c.event;
-    let tag = event_label(event).map(|l| {
-        format!("{{\"__container_type__\": \"event_tag\", \"__type__\": \"AttributeContainer\", \"labels\": [{}]}}", l)
-    });
     let mut fields: Vec<(&str, Field)> = Vec::with_capacity(event.fields.len() + 16);
     let is_registry = matches!(event.data_type, "windows:registry:key_value" | "windows:registry:service");
     let mut has_display_name = false;
@@ -234,8 +233,8 @@ fn encode_json(c: &EventContext, text: &mut Vec<u8>) -> Vec<(usize, Slot)> {
             fields.push((name, Field::Str(value)));
         }
     }
-    if let Some(tag) = &tag {
-        fields.push(("tag", Field::Json(tag.as_bytes())));
+    if event_label(event).is_some() {
+        fields.push(("tag", Field::Slot(Slot::Tag)));
     }
     fields.push(("date_time", Field::Slot(Slot::DateTimeValue)));
     fields.push(("datetime", Field::Slot(Slot::IsoDateTime)));
@@ -246,6 +245,10 @@ fn encode_json(c: &EventContext, text: &mut Vec<u8>) -> Vec<(usize, Slot)> {
     let mut slots = Vec::with_capacity(4);
     text.push(b'{');
     for (i, (name, field)) in fields.iter().enumerate() {
+        if let Field::Slot(Slot::Tag) = field {
+            slots.push((text.len(), Slot::Tag));
+            continue;
+        }
         text.extend_from_slice(if i > 0 { b", \"" } else { b"\"" });
         text.extend_from_slice(name.as_bytes());
         text.extend_from_slice(b"\": ");
@@ -386,7 +389,8 @@ impl Sink {
             Format::Csv => event_hash(context),
             _ => xxh3_64(&text),
         };
-        let fallback = context.parser.ends_with("_default") as u64;
+        // The same applies to a record that was also recovered from unused space.
+        let fallback = (context.parser.ends_with("_default") || context.event.recovered) as u64;
         for moment in moments {
             let start = buffer.data.len();
             let out = &mut buffer.data;
@@ -398,6 +402,13 @@ impl Sink {
                     (Slot::DateTimeValue, _) => moment.date_time.write_json(out),
                     (Slot::Timestamp, _) => {
                         out.extend_from_slice(itoa::Buffer::new().format(moment.timestamp).as_bytes())
+                    }
+                    (Slot::Tag, _) => {
+                        let labels = event_label(context.event).unwrap_or_default();
+                        out.extend_from_slice(b", \"tag\": {\"__container_type__\": \"event_tag\", ");
+                        out.extend_from_slice(b"\"__type__\": \"AttributeContainer\", \"labels\": [");
+                        out.extend_from_slice(labels.as_bytes());
+                        out.extend_from_slice(b"]}");
                     }
                     (Slot::Parser, Format::Csv) => write_csv_field(context.parser, false, out),
                     (Slot::Parser, _) => write_json_str(context.parser, out),
@@ -609,5 +620,34 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[1], "1970-01-01T00:00:00.000003+00:00,d,N/A,N/A,'=1 2,p,,-");
         assert!(lines[3].starts_with("1970-01-01T00:00:01.000000"));
+    }
+
+    #[test]
+    fn recovered_duplicates_are_removed() {
+        for format in [Format::Csv, Format::Jsonl] {
+            let sink = Sink::new(format, 1, 0, std::env::temp_dir());
+            let stream = StreamFields::default();
+            // The second record only exists as a recovered one.
+            for (number, recovered) in [(1, true), (1, false), (2, true)] {
+                let mut event = EventData::new("x").with("record_number", number);
+                event.recovered = recovered;
+                let context = EventContext {
+                    event: &event,
+                    data_type: None,
+                    parser: "p",
+                    message: "m",
+                    stream: &stream,
+                    hostname: None,
+                    username: None,
+                };
+                let moment = Moment { date_time: Dt::posix_us(number), timestamp: number, description: "d" };
+                sink.write(&context, &[moment]);
+            }
+            let mut out = Vec::new();
+            assert_eq!(sink.finish(&mut out).unwrap(), 2);
+            let text = String::from_utf8(out).unwrap();
+            let recovered: Vec<bool> = text.lines().rev().take(2).map(|line| line.contains("recovered")).collect();
+            assert_eq!(recovered, [true, false]);
+        }
     }
 }
