@@ -24,6 +24,7 @@ mod pe;
 mod plist;
 mod presets;
 mod regf;
+mod regf_log;
 mod source;
 mod sqlite;
 mod system;

@@ -7,6 +7,7 @@ mod plugins;
 
 use crate::engine::{App, Ctx, Error, Result};
 use crate::regf::{Hive, Key, Object, REG_MULTI_SZ};
+use crate::regf_log::{recover_file, Recovery};
 use crate::value::{EventData, Value};
 use rustc_hash::FxHashMap;
 
@@ -208,7 +209,15 @@ pub fn mount_point(root: &Key) -> std::result::Result<&'static str, String> {
 }
 
 pub fn parse(ctx: &Ctx) -> Result<()> {
-    let hive = Hive::open(ctx.data).map_err(Error::Failure)?;
+    let recovered = match recover_file(ctx.entry, ctx.data) {
+        Recovery::Clean => None,
+        Recovery::Recovered(data) => Some(data),
+        Recovery::Dirty => {
+            ctx.warn("winreg", "file has changes that were not written and no usable transaction logs");
+            None
+        }
+    };
+    let hive = Hive::open(recovered.as_deref().unwrap_or(ctx.data)).map_err(Error::Failure)?;
     let root = hive.root("").map_err(Error::Failure)?;
     let prefix = mount_point(&root).map_err(Error::Failure)?;
     let root = hive.root(prefix).map_err(Error::Failure)?;

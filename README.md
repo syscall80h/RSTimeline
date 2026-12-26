@@ -98,6 +98,9 @@ The output was compared event by event with that of Plaso on all of its test fil
 disk images. The time zone is printed, and `--timezone` overrides it. Dates of files on FAT and exFAT file systems are
 correct, those of Plaso are 31 days late. Dates on ISO 9660 file systems have an offset from UTC, which Plaso ignores.
 
+**Registry transaction logs.** Changes in the `.LOG1`, `.LOG2` and `.LOG` files next to a registry file that was not
+completely written are applied before it is read. Plaso ignores them and shows the outdated keys.
+
 **Windows event messages.** Message strings are read from the DLL files in the evidence when these are present, then from
 the database that is part of Plaso. Plaso loses messages when the registry defines a provider without its DLL file.
 

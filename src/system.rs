@@ -11,7 +11,8 @@ use crate::pe::PeFile;
 use crate::plist::Plist;
 use crate::presets::find_presets;
 use crate::regf::{Hive, Key};
-use crate::vfs::{Entry, Kind};
+use crate::regf_log::{recover_file, Recovery};
+use crate::vfs::{Data, Entry, Kind};
 use crate::windows_tables::time_zone;
 use crate::winevt_rc::{convert_message_string, Provider, ResourceSet};
 
@@ -170,7 +171,14 @@ impl System {
         self.set_variable("SYSTEMROOT", system_root.clone());
         self.set_variable("WINDIR", system_root.clone());
 
-        let mut hive = |name: &str| files.find(&format!("{}/System32/config/{}", system_root, name))?.read().ok();
+        let mut hive = |name: &str| {
+            let file = files.find(&format!("{}/System32/config/{}", system_root, name))?;
+            let data = file.read().ok()?;
+            Some(match recover_file(&file, &data) {
+                Recovery::Recovered(data) => Data::Owned(data),
+                _ => data,
+            })
+        };
         let mut providers = Providers::default();
         if let Some(data) = hive("SOFTWARE") {
             if let Err(error) = Hive::open(&data).and_then(|hive| Ok(self.read_software(&hive.root("")?, &mut providers))) {
