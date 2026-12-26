@@ -15,7 +15,7 @@ Measured on a computer with 4 processor cores, compared with Plaso 20261121:
 
 ## Install
 
-Executables for Linux, Windows and macOS are attached to every [release](https://github.com/syscall80h/RSTimeline/releases),
+Executables for Linux and Windows are attached to every [release](https://github.com/syscall80h/RSTimeline/releases),
 with their SHA-256 hashes. They have no dependencies.
 
 ## Build

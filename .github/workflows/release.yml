@@ -41,8 +41,6 @@ jobs:
           # Linked statically, runs on every distribution.
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos-latest, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}
@@ -59,9 +57,7 @@ jobs:
           cargo update --workspace
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
-      # The runner has an ARM processor and does not run the tests of the other architecture.
-      - if: matrix.target != 'x86_64-apple-darwin'
-        run: cargo test --locked --profile fast --target "$TARGET"
+      - run: cargo test --locked --profile fast --target "$TARGET"
       - run: cargo build --locked --release --target "$TARGET"
       - run: |
           mkdir "$NAME"
