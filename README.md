@@ -101,6 +101,9 @@ correct, those of Plaso are 31 days late. Dates on ISO 9660 file systems have an
 **Registry transaction logs.** Changes in the `.LOG1`, `.LOG2` and `.LOG` files next to a registry file that was not
 completely written are applied before it is read. Plaso ignores them and shows the outdated keys.
 
+**Quotes in CSV files.** Fields that contain quotes are quoted and their quotes doubled, as in RFC 4180. Plaso writes them
+as they are, which some programs cannot read.
+
 **Windows event messages.** Message strings are read from the DLL files in the evidence when these are present, then from
 the database that is part of Plaso. Plaso loses messages when the registry defines a provider without its DLL file.
 

@@ -265,15 +265,27 @@ fn encode_json(c: &EventContext, text: &mut Vec<u8>) -> Vec<(usize, Slot)> {
 }
 
 fn write_csv_field(s: &str, last: bool, out: &mut Vec<u8>) {
+    // Plaso does not escape quotes, which readers of CSV files take for the start of a quoted field.
+    let is_quoted = s.contains('"');
+    if is_quoted {
+        out.push(b'"');
+    }
     if s.len() > 1 && matches!(s.as_bytes()[0], b'=' | b'+' | b'-' | b'@') {
         out.push(b'\'');
     }
     let start = out.len();
-    out.extend_from_slice(s.as_bytes());
+    if is_quoted {
+        out.extend_from_slice(s.replace('"', "\"\"").as_bytes());
+    } else {
+        out.extend_from_slice(s.as_bytes());
+    }
     for b in &mut out[start..] {
         if matches!(*b, b',' | b'\r' | b'\n') {
             *b = b' ';
         }
+    }
+    if is_quoted {
+        out.push(b'"');
     }
     if !last {
         out.push(b',');
@@ -594,6 +606,19 @@ mod tests {
         let mut out = Vec::new();
         write_json_str("a\"b\\\u{7f}é😀\n", &mut out);
         assert_eq!(out, b"\"a\\\"b\\\\\\u007f\\u00e9\\ud83d\\ude00\\n\"");
+    }
+
+    #[test]
+    fn csv_fields_with_quotes_are_escaped() {
+        let field = |text| {
+            let mut out = Vec::new();
+            write_csv_field(text, true, &mut out);
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(field("a, b\n'c'"), "a  b 'c'");
+        assert_eq!(field("!?;:)\", x"), "\"!?;:)\"\"  x\"");
+        assert_eq!(field("=\"1\""), "\"'=\"\"1\"\"\"");
+        assert_eq!(field("\""), "\"\"\"\"");
     }
 
     #[test]
